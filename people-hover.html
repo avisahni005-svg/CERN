@@ -130,13 +130,13 @@ let lastTs = 0;
 //   hot:  1 where a person overlaps or touches another person
 // "Overlap" uses each person's estimated whole body (drawn from their pose, hidden parts included), so a
 // person standing in front of someone else counts, even though the person behind is partly out of sight.
-const WORKER_SRC = `
-self.exports = {};
-importScripts('${MP}/vision_bundle.cjs');
-const { PoseLandmarker, FilesetResolver } = self.exports;
+// The tracking code, as text, so it can run in a worker or (if a worker can't load it) on the page.
+// It expects LIB (a promise of the MediaPipe library) and postMessage in scope and defines handle(event).
+const TRACKER_CORE = `
 let lm = null, lm2 = null; // lm follows people frame to frame; lm2 looks again with the found people blanked out
 let maxPeople = 4;
 const ready = (async () => {
+  const { PoseLandmarker, FilesetResolver } = await LIB;
   const fileset = await FilesetResolver.forVisionTasks('${MP}/wasm');
   lm = await PoseLandmarker.createFromOptions(fileset, {
     baseOptions: { modelAssetPath: '${MODEL}', delegate: 'CPU' },
@@ -215,7 +215,7 @@ const span = (l) => Math.max(0.03, Math.hypot(l[11].x - l[12].x, l[11].y - l[12]
 
 let cv = null, cx = null, cv2 = null, cx2 = null;
 let seen = []; // {t, n}: how many people were found recently
-onmessage = async (e) => {
+const handle = async (e) => {
   const m = e.data;
   if (m.type === 'opts') { maxPeople = m.maxPeople; if (lm) lm.setOptions({ numPoses: maxPeople }); return; }
   if (m.type !== 'frame') return;
@@ -320,21 +320,60 @@ onmessage = async (e) => {
 };
 `;
 
+const WORKER_SRC = `
+// the CDN serves this file with a type importScripts refuses, so fetch the text and load it from a blob
+self.exports = {};
+const LIB = fetch('${MP}/vision_bundle.cjs').then((r) => r.text()).then((code) => {
+  importScripts(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+  return self.exports;
+});
+${TRACKER_CORE}
+onmessage = handle;
+`;
+
+function onTracker(e) {
+  const m = e.data;
+  if (m.type === 'ready') { trackerReady = true; tracker.postMessage({ type: 'opts', maxPeople: S.maxpeople }); setStatus('tracking'); }
+  else if (m.type === 'error') { if (fellBack) setStatus('people tracking failed to load: ' + m.msg); else fallBack(); }
+  else if (m.type === 'result') {
+    busy = false;
+    S.field = m;
+    setStatus(m.n ? `tracking ${m.n} ${m.n === 1 ? 'person' : 'people'}` : 'tracking: nobody in view');
+  } else busy = false;
+}
+
+let usingWorker = false, fellBack = false, readyTimer = null;
 function startTracker() {
   if (tracker) { if (trackerReady) setStatus('tracking'); return; }
   setStatus('loading people tracking…');
-  tracker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })));
-  tracker.onmessage = (e) => {
-    const m = e.data;
-    if (m.type === 'ready') { trackerReady = true; tracker.postMessage({ type: 'opts', maxPeople: S.maxpeople }); setStatus('tracking'); }
-    else if (m.type === 'error') setStatus('people tracking failed to load');
-    else if (m.type === 'result') {
-      busy = false;
-      S.field = m;
-      setStatus(m.n ? `tracking ${m.n} ${m.n === 1 ? 'person' : 'people'}` : 'tracking: nobody in view');
-    } else busy = false;
-  };
-  tracker.onerror = () => setStatus('people tracking failed to load');
+  try {
+    tracker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })));
+    usingWorker = true;
+    tracker.onmessage = onTracker;
+    tracker.onerror = (e) => { e.preventDefault && e.preventDefault(); fallBack(); };
+    readyTimer = setTimeout(() => { if (!trackerReady) fallBack(); }, 25000);
+  } catch (err) {
+    fallBack();
+  }
+}
+
+// Some browsers / pages won't let the worker load the tracker; run the same code on the page instead.
+async function fallBack() {
+  if (fellBack) return;
+  fellBack = true;
+  clearTimeout(readyTimer);
+  if (usingWorker && tracker) tracker.terminate();
+  usingWorker = false;
+  trackerReady = false;
+  busy = false;
+  setStatus('loading people tracking…');
+  try {
+    const post = (msg) => setTimeout(() => onTracker({ data: msg }), 0);
+    const handle = new Function('LIB', 'postMessage', TRACKER_CORE + '\nreturn handle;')(import(MP + '/vision_bundle.mjs'), post);
+    tracker = { postMessage: (msg) => { handle({ data: msg }); }, terminate() {} };
+  } catch (err) {
+    setStatus('people tracking failed to load (' + (err && err.message ? err.message : 'error') + ')');
+  }
 }
 
 // hand the newest video frame to the worker whenever it is free
