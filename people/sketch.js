@@ -1,12 +1,14 @@
 // People — p5.js sketch.
-// Tracks people in a webcam feed or a video file (MediaPipe pose landmarker, one silhouette mask per person).
+// Tracks people in a webcam feed or a video file (MediaPipe pose landmarker, one silhouette per person).
 // The picture is replaced by a plain background; every person is drawn as a field of outlined circles, and
-// wherever two people's silhouettes overlap the circles explode outwards like the hover effect, then settle.
-// Press "S" to download the current frame as an SVG.
+// wherever two people overlap in the frame (one in front of the other) or touch, the circles explode
+// outwards like the hover effect, then settle back.
+// Tracking runs in a background worker so the drawing never waits for it.
+// Press "S" to download the current frame as an SVG, "H" to hide the panel.
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
-const DET_W = 384; // width of the frame handed to the tracker; smaller is faster
+const DET_W = 512; // width of the frame handed to the tracker; smaller is faster
 
 const S = {
   thick: 1.5,
@@ -16,23 +18,252 @@ const S = {
   chaos: 0.7,
   stretch: 0.5,
   maxpeople: 4,
-  touch: 20, // px: people count as overlapping once their outlines come this close
+  touch: 10, // px: people also count as overlapping once their outlines come this close
   mirror: true,
   showvid: false,
   seed: 1,
   col: { bg: '#f7f3e8', fill: '#e8402b' },
   ready: false,
   circles: [],
-  blasts: [], // overlap zones this frame: {x, y, r}
+  zones: [], // explosion centres: {x, y, r, s} where s fades each zone in and out
+  field: null, // latest tracker output: {w, h, pres, hot}
 };
 const COLOR_FIELDS = [['bg', 'Background'], ['fill', 'Circles']];
 
 let video = null;
-let landmarker = null;
-let loadingModel = null;
+let tracker = null; // background worker running the pose landmarker
+let trackerReady = false;
+let busy = false;   // a frame is with the worker
 let det = null, detCtx = null; // small canvas the tracker reads, laid out exactly like the screen
 let lastVideoTime = -1;
 let lastTs = 0;
+
+/* ---------- tracker worker ---------- */
+
+// Runs in a classic worker. For each frame it works out, per pixel of the small frame:
+//   pres: how strongly someone is there (0-255, soft edges)
+//   hot:  1 where a person overlaps or touches another person
+// "Overlap" uses each person's estimated whole body (drawn from their pose, hidden parts included), so a
+// person standing in front of someone else counts, even though the person behind is partly out of sight.
+const WORKER_SRC = `
+self.exports = {};
+importScripts('${MP}/vision_bundle.cjs');
+const { PoseLandmarker, FilesetResolver } = self.exports;
+let lm = null, lm2 = null; // lm follows people frame to frame; lm2 looks again with the found people blanked out
+let maxPeople = 4;
+const ready = (async () => {
+  const fileset = await FilesetResolver.forVisionTasks('${MP}/wasm');
+  lm = await PoseLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: '${MODEL}', delegate: 'CPU' },
+    runningMode: 'VIDEO',
+    numPoses: maxPeople,
+    outputSegmentationMasks: true,
+    minPoseDetectionConfidence: 0.4,
+    minPosePresenceConfidence: 0.4,
+    minTrackingConfidence: 0.4,
+  });
+  lm2 = await PoseLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: '${MODEL}', delegate: 'CPU' },
+    runningMode: 'IMAGE',
+    numPoses: 2,
+    outputSegmentationMasks: true,
+    minPoseDetectionConfidence: 0.4,
+    minPosePresenceConfidence: 0.4,
+  });
+  postMessage({ type: 'ready' });
+})().catch((e) => postMessage({ type: 'error', msg: String(e) }));
+
+function dilate(b, w, h, k) {
+  if (k <= 0) return b;
+  const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    let c = 0;
+    for (let x = 0; x < w + k; x++) {
+      if (x < w) c += b[y * w + x];
+      if (x - 2 * k - 1 >= 0) c -= b[y * w + x - 2 * k - 1];
+      const cx = x - k;
+      if (cx >= 0 && cx < w) tmp[y * w + cx] = c > 0 ? 1 : 0;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let c = 0;
+    for (let y = 0; y < h + k; y++) {
+      if (y < h) c += tmp[y * w + x];
+      if (y - 2 * k - 1 >= 0) c -= tmp[(y - 2 * k - 1) * w + x];
+      const cy = y - k;
+      if (cy >= 0 && cy < h) out[cy * w + x] = c > 0 ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+// the whole body as a filled shape: torso, limbs as thick round strokes, head
+const ARMS = [[11, 13, 15], [12, 14, 16]], LEGS = [[23, 25, 27], [24, 26, 28]];
+function body(points, w, h, cv, cx) {
+  const P = (i) => [points[i].x * w, points[i].y * h];
+  const sw = Math.max(6, Math.hypot(P(11)[0] - P(12)[0], P(11)[1] - P(12)[1]));
+  cx.clearRect(0, 0, w, h);
+  cx.fillStyle = cx.strokeStyle = '#fff';
+  cx.lineCap = cx.lineJoin = 'round';
+  cx.beginPath();
+  [11, 12, 24, 23].forEach((i, k) => (k ? cx.lineTo(...P(i)) : cx.moveTo(...P(i))));
+  cx.closePath();
+  cx.fill();
+  const limb = (ids, wd) => { cx.lineWidth = wd; cx.beginPath(); ids.forEach((i, k) => (k ? cx.lineTo(...P(i)) : cx.moveTo(...P(i)))); cx.stroke(); };
+  ARMS.forEach((a) => limb(a, sw * 0.32));
+  LEGS.forEach((l) => limb(l, sw * 0.45));
+  const neck = [(P(11)[0] + P(12)[0]) / 2, (P(11)[1] + P(12)[1]) / 2];
+  cx.lineWidth = sw * 0.35;
+  cx.beginPath(); cx.moveTo(...neck); cx.lineTo(...P(0)); cx.stroke();
+  cx.beginPath(); cx.arc(...P(0), sw * 0.42, 0, Math.PI * 2); cx.fill();
+  const d = cx.getImageData(0, 0, w, h).data, out = new Uint8Array(w * h);
+  for (let i = 0; i < out.length; i++) out[i] = d[i * 4 + 3] > 0 ? 1 : 0;
+  return out;
+}
+
+// People who vanish into someone else (the tracker often merges two overlapping people into one) are
+// kept for a while as "ghosts" at their last pose; wherever a visible body overlaps a ghost body is hot.
+let prev = [], ghosts = [];
+const GHOST_MS = 4000;
+const centre = (l) => [(l[23].x + l[24].x) / 2, (l[23].y + l[24].y) / 2];
+const span = (l) => Math.max(0.03, Math.hypot(l[11].x - l[12].x, l[11].y - l[12].y), Math.hypot(l[11].x - l[23].x, l[11].y - l[23].y) * 0.6);
+
+let cv = null, cx = null, cv2 = null, cx2 = null;
+let seen = []; // {t, n}: how many people were found recently
+onmessage = async (e) => {
+  const m = e.data;
+  if (m.type === 'opts') { maxPeople = m.maxPeople; if (lm) lm.setOptions({ numPoses: maxPeople }); return; }
+  if (m.type !== 'frame') return;
+  await ready.catch(() => {});
+  if (!lm) { m.bitmap.close(); postMessage({ type: 'skip' }); return; }
+  const w = m.bitmap.width, h = m.bitmap.height, N = w * h;
+  if (!cv || cv.width !== w || cv.height !== h) {
+    cv = new OffscreenCanvas(w, h); cx = cv.getContext('2d', { willReadFrequently: true });
+    cv2 = new OffscreenCanvas(w, h); cx2 = cv2.getContext('2d', { willReadFrequently: true });
+  }
+  const now = m.ts;
+  const people = []; // {l: landmarks, f: mask}
+  lm.detectForVideo(m.bitmap, now, (res) => {
+    (res.landmarks || []).forEach((l, i) => {
+      const mk = res.segmentationMasks && res.segmentationMasks[i];
+      if (mk) people.push({ l, f: mk.getAsFloat32Array().slice() });
+    });
+  });
+
+  // When people stand in front of each other the tracker tends to lose one of them. If fewer people are
+  // found than a moment ago, blank out the ones found and look again to recover whoever is hidden.
+  seen = seen.filter((q) => now - q.t < 3000);
+  const recent = seen.reduce((a, q) => Math.max(a, q.n), 0);
+  if (lm2 && people.length && people.length < Math.min(maxPeople, recent)) {
+    cx2.drawImage(m.bitmap, 0, 0);
+    const img = cx2.getImageData(0, 0, w, h), d = img.data, b = new Uint8Array(N);
+    for (const q of people) for (let p = 0; p < N; p++) if (q.f[p] > 0.3) b[p] = 1;
+    const cover = dilate(b, w, h, 2);
+    for (let p = 0; p < N; p++) if (cover[p]) { d[p * 4] = d[p * 4 + 1] = d[p * 4 + 2] = 128; }
+    cx2.putImageData(img, 0, 0);
+    lm2.detect(cv2, (res) => {
+      (res.landmarks || []).forEach((l, i) => {
+        const mk = res.segmentationMasks && res.segmentationMasks[i];
+        if (!mk || people.length >= maxPeople) return;
+        const c = centre(l);
+        if (people.some((q) => Math.hypot(centre(q.l)[0] - c[0], centre(q.l)[1] - c[1]) < span(q.l) * 0.5)) return;
+        people.push({ l, f: mk.getAsFloat32Array().slice() });
+      });
+    });
+  }
+  m.bitmap.close();
+  seen.push({ t: now, n: people.length });
+
+  const pres = new Uint8Array(N), hot = new Uint8Array(N);
+  const own = new Uint8Array(N), other = new Uint8Array(N); // one bit per person
+  const lms = people.map((q) => q.l);
+  const bodies = [];
+  people.forEach((q, i) => {
+    const f = q.f, bit = 1 << i, b = new Uint8Array(N);
+    for (let p = 0; p < N; p++) {
+      const v = Math.round(f[p] * 255);
+      if (v > pres[p]) pres[p] = v;
+      if (f[p] > 0.5) { b[p] = 1; own[p] |= bit; }
+    }
+    const near = dilate(b, w, h, m.k);
+    const bod = body(q.l, w, h, cv, cx);
+    bodies[i] = bod;
+    for (let p = 0; p < N; p++) if (near[p] || bod[p]) other[p] |= bit;
+  });
+
+  const cur = lms.map((l) => ({ c: centre(l), s: span(l) }));
+  // one-to-one matching, nearest pairs first, so a single merged detection can only account for one person
+  const pairs = [];
+  prev.forEach((q, i) => cur.forEach((c, j) => pairs.push([Math.hypot(c.c[0] - q.c[0], c.c[1] - q.c[1]), i, j])));
+  pairs.sort((x, y) => x[0] - y[0]);
+  const pm = new Set(), cm = new Set();
+  for (const [d, i, j] of pairs) if (!pm.has(i) && !cm.has(j) && d < prev[i].s * 1.5) { pm.add(i); cm.add(j); }
+  prev.forEach((q, i) => {
+    if (pm.has(i)) return;
+    // only if they vanished next to someone (not by walking out of the frame)
+    const inside = q.c[0] > 0.06 && q.c[0] < 0.94 && q.c[1] < 0.97;
+    const covered = inside && cur.some((c) => Math.hypot(c.c[0] - q.c[0], c.c[1] - q.c[1]) < (c.s + q.s) * 2.5);
+    if (covered) ghosts.push({ l: q.l, c: q.c, s: q.s, t: now });
+  });
+  // unmatched new detections are people coming back out: they end the nearest ghost
+  cur.forEach((c, j) => {
+    if (cm.has(j) || !ghosts.length) return;
+    let bi = -1, bd = Infinity;
+    ghosts.forEach((g, i) => { const d = Math.hypot(c.c[0] - g.c[0], c.c[1] - g.c[1]); if (d < bd) { bd = d; bi = i; } });
+    if (bd < ghosts[bi].s * 3) ghosts.splice(bi, 1);
+  });
+  if (lms.length >= prev.length + ghosts.length) ghosts = [];
+  ghosts = ghosts.filter((g) => now - g.t < GHOST_MS);
+  ghosts = ghosts.filter((g) => {
+    const gb = body(g.l, w, h, cv, cx);
+    let any = false;
+    for (let i = 0; i < bodies.length; i++) {
+      const bod = bodies[i];
+      for (let p = 0; p < N; p++) if (gb[p] && bod[p] && own[p]) { hot[p] = 1; any = true; }
+    }
+    return any;
+  });
+  prev = lms.map((l, i) => ({ l, c: cur[i].c, s: cur[i].s }));
+
+  for (let p = 0; p < N; p++) {
+    const mb = own[p];
+    if (!mb) continue;
+    // two silhouettes on the same pixel, or a silhouette inside / right next to someone else's body
+    if ((mb & (mb - 1)) || (other[p] & ~mb)) hot[p] = 1;
+  }
+  postMessage({ type: 'result', w, h, pres, hot, n: lms.length, ghosts: ghosts.length }, [pres.buffer, hot.buffer]);
+};
+`;
+
+function startTracker() {
+  if (tracker) { if (trackerReady) setStatus('tracking'); return; }
+  setStatus('loading people tracking…');
+  tracker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })));
+  tracker.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === 'ready') { trackerReady = true; tracker.postMessage({ type: 'opts', maxPeople: S.maxpeople }); setStatus('tracking'); }
+    else if (m.type === 'error') setStatus('people tracking failed to load');
+    else if (m.type === 'result') {
+      busy = false;
+      S.field = m;
+      setStatus(m.n ? `tracking ${m.n} ${m.n === 1 ? 'person' : 'people'}` : 'tracking: nobody in view');
+    } else busy = false;
+  };
+  tracker.onerror = () => setStatus('people tracking failed to load');
+}
+
+// hand the newest video frame to the worker whenever it is free
+function sendFrame() {
+  if (!trackerReady || busy || !video || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  drawCover(detCtx, det.width, det.height);
+  busy = true;
+  const ts = Math.max(lastTs + 1, performance.now());
+  lastTs = ts;
+  createImageBitmap(det).then((bitmap) => {
+    tracker.postMessage({ type: 'frame', bitmap, ts, k: Math.round((S.touch * det.width) / width) }, [bitmap]);
+  }).catch(() => { busy = false; });
+}
 
 /* ---------- p5 ---------- */
 
@@ -59,17 +290,25 @@ function draw() {
     drawCover(ctx, width, height);
     ctx.globalAlpha = 1;
   }
-  detect();
+  sendFrame();
+  readField();
+  updateZones();
 
+  // batch the circles into a few opacity steps: far fewer stroke calls, so it stays smooth
+  const buckets = Array.from({ length: 9 }, () => new Path2D());
+  for (const p of S.circles) {
+    stepCircle(p);
+    if (p.a < 0.04) continue;
+    buckets[Math.round(p.a * 8)].addPath(new Path2D(circlePathD(p)));
+  }
   ctx.lineWidth = S.thick;
   ctx.strokeStyle = S.col.fill;
   ctx.lineJoin = 'round';
-  for (const p of S.circles) {
-    stepCircle(p);
-    if (p.a < 0.03) continue;
-    ctx.globalAlpha = p.a;
-    ctx.stroke(new Path2D(circlePathD(p)));
-  }
+  buckets.forEach((b, i) => {
+    if (!i) return;
+    ctx.globalAlpha = i / 8;
+    ctx.stroke(b);
+  });
   ctx.globalAlpha = 1;
 }
 
@@ -110,7 +349,7 @@ async function startCamera() {
     return;
   }
   setMirror(true);
-  loadTracker();
+  startTracker();
 }
 
 async function startFile(file) {
@@ -120,38 +359,12 @@ async function startFile(file) {
   v.loop = true;
   try { await v.play(); } catch (err) { setStatus('could not play that video'); return; }
   setMirror(false);
-  loadTracker();
+  startTracker();
 }
 
 function setMirror(on) {
   S.mirror = on;
   document.getElementById('mirror').checked = on;
-}
-
-function loadTracker() {
-  if (landmarker) { setStatus('tracking'); return; }
-  if (loadingModel) return;
-  setStatus('loading people tracking…');
-  loadingModel = (async () => {
-    try {
-      const { PoseLandmarker, FilesetResolver } = await import(MP + '/vision_bundle.mjs');
-      const fileset = await FilesetResolver.forVisionTasks(MP + '/wasm');
-      const make = (delegate) => PoseLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: MODEL, delegate },
-        runningMode: 'VIDEO',
-        numPoses: S.maxpeople,
-        outputSegmentationMasks: true,
-        minPoseDetectionConfidence: 0.4,
-        minTrackingConfidence: 0.4,
-      });
-      // CPU: the GPU path can hand back empty silhouette masks on some machines
-      landmarker = await make('CPU');
-      setStatus('tracking');
-    } catch (err) {
-      setStatus('people tracking failed to load');
-    }
-    loadingModel = null;
-  })();
 }
 
 /* ---------- layout ---------- */
@@ -168,6 +381,7 @@ function layout() {
   det.width = DET_W;
   det.height = Math.max(1, Math.round((DET_W * height) / width));
   detCtx = det.getContext('2d', { willReadFrequently: true });
+  S.field = null;
   buildCircles();
 }
 
@@ -183,9 +397,8 @@ function buildCircles() {
       const hx = x + (rnd() - 0.5) * r * 0.3, hy = y + (rnd() - 0.5) * r * 0.3;
       out.push({
         hx, hy, x: hx, y: hy, vx: 0, vy: 0, tx: hx, ty: hy,
-        a: 0,     // how visible the circle is (fades in and out with the people)
-        cov: 0,   // how many people cover this spot
-        hot: false, // on a person, where another person touches or overlaps them
+        a: 0, pres: 0,     // shown amount (eased) and the tracker's latest reading for this spot
+        heat: 0, hotT: 0,  // how much this spot is in an overlap (eased) and the latest reading
         reach: 0.55 + rnd() * 0.9,
         push: 0.5 + Math.pow(rnd(), 2.5) * 2.5,
         jit: (rnd() - 0.5) * 2.4,
@@ -209,113 +422,84 @@ function drawCover(ctx, w, h) {
   ctx.restore();
 }
 
-/* ---------- tracking ---------- */
+/* ---------- reading the tracker output ---------- */
 
-function detect() {
-  if (!landmarker || !video || video.readyState < 2 || video.currentTime === lastVideoTime) return;
-  lastVideoTime = video.currentTime;
-  drawCover(detCtx, det.width, det.height);
-  const ts = Math.max(lastTs + 1, performance.now());
-  lastTs = ts;
-  landmarker.detectForVideo(det, ts, (res) => {
-    // masks only live inside this callback, so turn them into plain on/off arrays straight away
-    const masks = (res.segmentationMasks || []).map((m) => {
-      const f = m.getAsFloat32Array();
-      const b = new Uint8Array(f.length);
-      for (let i = 0; i < f.length; i++) b[i] = f[i] > 0.5 ? 1 : 0;
-      const k = Math.round((S.touch * m.width) / width);
-      return { w: m.width, h: m.height, b, near: dilate(b, m.width, m.height, k) };
-    });
-    applyMasks(masks);
-    const n = (res.landmarks || []).length;
-    setStatus(n ? `tracking ${n} ${n === 1 ? 'person' : 'people'}` : 'tracking: nobody in view');
-  });
-}
-
-// Mark which circles sit on a person, and which sit where two people meet, then find the overlap zones.
-// A person standing in front of another hides part of them, so their silhouettes rarely share pixels;
-// "meet" therefore uses each silhouette grown by the Touch distance.
-function applyMasks(masks) {
+// Sample the newest tracker field under every circle (bilinear for presence, so edges are soft).
+function readField() {
+  const F = S.field;
+  if (!F || F.used) return;
+  F.used = true;
+  const { w, h, pres, hot } = F;
   for (const p of S.circles) {
-    let cov = 0, near = 0;
-    for (const m of masks) {
-      const ix = Math.min(m.w - 1, Math.floor((p.hx / width) * m.w));
-      const iy = Math.min(m.h - 1, Math.floor((p.hy / height) * m.h));
-      cov += m.b[iy * m.w + ix];
-      near += m.near[iy * m.w + ix];
-    }
-    p.cov = cov;
-    p.hot = cov > 0 && near >= 2;
+    const fx = Math.min(w - 1.001, Math.max(0, (p.hx / width) * w - 0.5));
+    const fy = Math.min(h - 1.001, Math.max(0, (p.hy / height) * h - 0.5));
+    const x0 = fx | 0, y0 = fy | 0, ax = fx - x0, ay = fy - y0, i = y0 * w + x0;
+    const v = (pres[i] * (1 - ax) + pres[i + 1] * ax) * (1 - ay) + (pres[i + w] * (1 - ax) + pres[i + w + 1] * ax) * ay;
+    p.pres = v / 255;
+    p.hotT = hot[Math.round(fy) * w + Math.round(fx)];
   }
-  S.blasts = overlapZones();
 }
 
-// Group the circles covered by two or more people into connected patches; each patch becomes a blast.
-function overlapZones() {
+// Group the circles that sit in an overlap into patches; each patch is an explosion centre. Patches are
+// matched to the previous frame's so they glide and fade in and out instead of jumping.
+function updateZones() {
   const d = S.size * 2.15, cell = d * 1.6;
-  const hot = S.circles.filter((p) => p.hot);
+  const hotList = S.circles.filter((p) => p.heat > 0.5);
   const grid = new Map();
-  hot.forEach((p, i) => {
+  hotList.forEach((p, i) => {
     const k = Math.floor(p.hx / cell) + ',' + Math.floor(p.hy / cell);
     if (!grid.has(k)) grid.set(k, []);
     grid.get(k).push(i);
   });
-  const seen = new Uint8Array(hot.length), zones = [];
-  for (let i = 0; i < hot.length; i++) {
+  const seen = new Uint8Array(hotList.length), found = [];
+  for (let i = 0; i < hotList.length; i++) {
     if (seen[i]) continue;
     seen[i] = 1;
     const stack = [i];
     let sx = 0, sy = 0, n = 0;
     while (stack.length) {
-      const j = stack.pop(), p = hot[j];
+      const j = stack.pop(), p = hotList[j];
       sx += p.hx; sy += p.hy; n++;
       const gx = Math.floor(p.hx / cell), gy = Math.floor(p.hy / cell);
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
         for (const k of grid.get(gx + a + ',' + (gy + b)) || []) {
           if (seen[k]) continue;
-          const q = hot[k];
+          const q = hotList[k];
           if (Math.hypot(q.hx - p.hx, q.hy - p.hy) <= cell) { seen[k] = 1; stack.push(k); }
         }
       }
     }
-    zones.push({ x: sx / n, y: sy / n, r: Math.sqrt(n) * d * 0.6 });
+    if (n >= 2) found.push({ x: sx / n, y: sy / n, r: Math.sqrt(n) * d * 0.6 });
   }
-  return zones;
-}
-
-// Grow a binary mask by k pixels in every direction (square box, two sliding-window passes).
-function dilate(b, w, h, k) {
-  if (k <= 0) return b;
-  const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) {
-    let c = 0;
-    for (let x = 0; x < w + k; x++) {
-      if (x < w) c += b[y * w + x];
-      if (x - 2 * k - 1 >= 0) c -= b[y * w + x - 2 * k - 1];
-      const cx = x - k;
-      if (cx >= 0 && cx < w) tmp[y * w + cx] = c > 0 ? 1 : 0;
+  const prev = S.zones, used = new Set(), next = [];
+  for (const z of found) {
+    let best = null, bd = Infinity;
+    for (const o of prev) {
+      if (used.has(o)) continue;
+      const dd = Math.hypot(o.x - z.x, o.y - z.y);
+      if (dd < Math.max(o.r, z.r) + 80 && dd < bd) { bd = dd; best = o; }
     }
+    if (best) {
+      used.add(best);
+      next.push({ x: best.x + (z.x - best.x) * 0.3, y: best.y + (z.y - best.y) * 0.3, r: best.r + (z.r - best.r) * 0.3, s: Math.min(1, best.s + 0.08) });
+    } else next.push({ ...z, s: 0.08 });
   }
-  for (let x = 0; x < w; x++) {
-    let c = 0;
-    for (let y = 0; y < h + k; y++) {
-      if (y < h) c += tmp[y * w + x];
-      if (y - 2 * k - 1 >= 0) c -= tmp[(y - 2 * k - 1) * w + x];
-      const cy = y - k;
-      if (cy >= 0 && cy < h) out[cy * w + x] = c > 0 ? 1 : 0;
-    }
-  }
-  return out;
+  for (const o of prev) if (!used.has(o) && o.s > 0.05) next.push({ ...o, s: o.s - 0.05 }); // fade out
+  S.zones = next;
 }
 
 /* ---------- motion ---------- */
 
 function stepCircle(p) {
-  p.a += ((p.cov > 0 ? 1 : 0) - p.a) * 0.25;
+  // ease in and out with the people; a soft threshold keeps the silhouette edge from flickering
+  const t = Math.min(1, Math.max(0, (p.pres - 0.3) / 0.4));
+  p.a += (t * t * (3 - 2 * t) - p.a) * 0.18;
+  p.heat += ((p.a > 0.3 ? p.hotT : 0) - p.heat) * 0.15;
+
   let tx = p.hx, ty = p.hy;
-  // the nearest overlap zone in reach blows this circle outwards
+  // the nearest explosion centre in reach blows this circle outwards
   let best = null, bd = Infinity;
-  for (const z of S.blasts) {
+  for (const z of S.zones) {
     const d = Math.hypot(p.hx - z.x, p.hy - z.y) - z.r;
     if (d < bd) { bd = d; best = z; }
   }
@@ -326,7 +510,7 @@ function stepCircle(p) {
       const n = noise(p.hx * 0.012, p.hy * 0.012, frameCount * 0.015);
       const ang = Math.atan2(p.hy - best.y, p.hx - best.x) + (p.jit + (n - 0.5) * 3) * S.chaos;
       const push = 1 + (p.push - 1) * S.chaos;
-      const dist = ((R - d) * push + 14 * p.rs * S.chaos) * (0.6 + n * 0.8);
+      const dist = ((R - d) * push + 14 * p.rs * S.chaos) * (0.6 + n * 0.8) * best.s;
       tx = p.hx + Math.cos(ang) * dist;
       ty = p.hy + Math.sin(ang) * dist;
     }
@@ -423,7 +607,7 @@ function buildGui() {
   slider('chaos', 'chaos');
   slider('stretch', 'stretch');
   slider('touch', 'touch');
-  slider('maxpeople', 'maxpeople', () => { if (landmarker) landmarker.setOptions({ numPoses: S.maxpeople }); });
+  slider('maxpeople', 'maxpeople', () => { if (tracker) tracker.postMessage({ type: 'opts', maxPeople: S.maxpeople }); });
 
   const box = $('colors');
   for (const [key, label] of COLOR_FIELDS) {
