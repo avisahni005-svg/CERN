@@ -299,8 +299,9 @@ const buf = { a: mk(), b: mk(), out: mk(), full: mk() };
 function merge(c, A, B, p, fx, fy, fw, fh, k) {
   const pw = Math.round(fw * k), ph = Math.round(fh * k);
   const maxBlock = Math.max(6, pw / 20);
-  const b = Math.max(2, Math.round(2 + (maxBlock - 2) * Math.pow(Math.sin(Math.PI * p), 1.2)));
-  const cols = Math.ceil(pw / b), rows = Math.ceil(ph / b);
+  const b = 2 + (maxBlock - 2) * Math.pow(Math.sin(Math.PI * p), 1.2);
+  // a whole number of cells across and down, so no dot is cut off at the edge of the frame
+  const cols = Math.max(1, Math.round(pw / b)), rows = Math.max(1, Math.round(ph / b));
   [buf.a, buf.b].forEach((s) => { if (s.c.width !== cols || s.c.height !== rows) { s.c.width = cols; s.c.height = rows; } });
 
   const s = Math.max(0.002, ease(p));
@@ -327,32 +328,35 @@ function merge(c, A, B, p, fx, fy, fw, fh, k) {
       o[i] = src[i]; o[i + 1] = src[i + 1]; o[i + 2] = src[i + 2]; o[i + 3] = 255;
     }
   }
-  halftone(c, o, cols, rows, b, pw, ph, fx, fy, fw, fh);
+  halftone(c, o, cols, rows, pw / cols, ph / rows, pw, ph, fx, fy, fw, fh);
 }
 
 // each cell becomes a round dot of its colour, sized by brightness, on the cream of the page.
-// While cells are small, a square-pixel layer underneath keeps the picture from washing out.
-function halftone(c, cells, cols, rows, b, pw, ph, fx, fy, fw, fh) {
+// Every dot stays a whole circle inside its cell. Only while cells are a couple of pixels wide (too small
+// to see their shape) does a pixel layer underneath keep the picture from washing out.
+function halftone(c, cells, cols, rows, bx, by, pw, ph, fx, fy, fw, fh) {
   const n = cols * rows;
+  const cell = Math.min(bx, by);
+  const maxR = Math.max(0.5, cell / 2 - 0.5); // room for the anti-aliased edge inside the cell
   const rad = new Float32Array(n);
   for (let q = 0; q < n; q++) {
     const j = q * 4;
     const lum = (cells[j] * 0.299 + cells[j + 1] * 0.587 + cells[j + 2] * 0.114) / 255;
-    rad[q] = b * 0.5 * (0.6 + 0.48 * (1 - lum)); // darker = bigger dot
+    rad[q] = Math.min(maxR, cell * 0.5 * (0.58 + 0.44 * (1 - lum))); // darker = bigger dot
   }
-  const under = 1 - smooth(3, 11, b);
+  const under = 1 - smooth(2, 4.5, cell);
   const f = buf.full;
   if (f.c.width !== pw || f.c.height !== ph) { f.c.width = pw; f.c.height = ph; f.img = null; }
   if (!f.img) f.img = f.x.createImageData(pw, ph);
   const o = f.img.data;
   const [cr, cg, cb] = CREAM;
   for (let py = 0; py < ph; py++) {
-    const cy = Math.min(rows - 1, (py / b) | 0);
-    const dy = py + 0.5 - (cy + 0.5) * b;
+    const cy = Math.min(rows - 1, (py / by) | 0);
+    const dy = py + 0.5 - (cy + 0.5) * by;
     const row = cy * cols;
     for (let px = 0; px < pw; px++) {
-      const cx = Math.min(cols - 1, (px / b) | 0);
-      const dx = px + 0.5 - (cx + 0.5) * b;
+      const cx = Math.min(cols - 1, (px / bx) | 0);
+      const dx = px + 0.5 - (cx + 0.5) * bx;
       const q = row + cx;
       const cov = clamp(rad[q] - Math.sqrt(dx * dx + dy * dy) + 0.5, 0, 1);
       const m = cov + under * (1 - cov);
@@ -477,7 +481,7 @@ function drawBand(c, item) {
 
       c.fillStyle = `rgb(${fr | 0},${fg | 0},${fb | 0})`;
       c.beginPath();
-      c.arc(X + (col + 0.5) * P, row.top + row.h / 2, Math.min(d, P * 0.96) / 2, 0, Math.PI * 2);
+      c.arc(X + (col + 0.5) * P, row.top + row.h / 2, Math.min(d, Math.min(P, row.h) * 0.94) / 2, 0, Math.PI * 2);
       c.fill();
     }
   });
