@@ -41,7 +41,7 @@ const LAYOUT = {
     titleBox: { w: 1019 - 186 - 12, h: 1596 - 1119 - 40 },  // as in Figma: behind the red text, left of the right dot
     dots: [[160, 1130], [440, 1130], [1019, 1130], [687, 1596], [770, 1596], [1019, 1596]],
     logo: [160, 69.66, 870, 54.06],
-    band: { x: 160, y: 171, w: 870, cols: 21, into: 110 },    // dots from here down into the top 110 px of the image
+    band: { x: 160, y: 171, w: 870, cols: 21, rows: 10 },     // dots from here down to the top of the image
     number: [745, 1592],      // right edge of the 24-wide box at x 721
     footer: [994, 1592],      // right edge of the 190-wide box at x 804
   },
@@ -176,11 +176,17 @@ function sizeWidth(c, str, px) {
 }
 
 // name, then size; the largest size up to 93 px that keeps it inside the box (so it never runs past a red dot)
+// titles that read better broken by hand than by the automatic wrap
+const TITLE_LINES = {
+  'ragweed-pollen-grain': 'RAGWEED\nPOLLEN GRAIN',
+  'ibm-quantum-corral': 'IBM\nQUANTUM CORRAL',
+};
+
 function titleCells(c, item, x, y, box) {
   for (let px = TITLE.px; px >= 12; px--) {
     const lh = px * (TITLE.lh / TITLE.px);
     c.font = font(px);
-    const lines = wrap(c, item.name, box.w);
+    const lines = wrap(c, TITLE_LINES[item.slug] || item.name, box.w);
     c.font = font(px);
     const wide = lines.some((l) => c.measureText(l).width > box.w) || sizeWidth(c, item.size, px) > box.w;
     if (wide || (lines.length + 1) * lh > box.h) continue;
@@ -407,26 +413,22 @@ function drawScreen() {
 
 /* ---------- print ---------- */
 
-// Above the photo, the photo turns into halftone: big grey dots at the top, shrinking row by row and
-// taking on the photo's colours, until they are so small and close that they become the image.
+// Above the photo, the photo turns into halftone: rows of gridded dots, big and grey at the top, each row
+// smaller than the one above and closer to the photo's colours, down to its top edge.
 // Each row samples the photo mirrored upward from its top edge, so the colours run straight into it.
 function bandRows() {
-  const { y, w, cols, into } = LAYOUT.print.band;
-  const height = LAYOUT.print.img[1] + into - y;
-  const p0 = w / cols, pEnd = 1.4;
-  // each row is q times the one above; pick q so the rows fill the height with the top row at full size
-  let q = 0.8, sizes = [];
-  for (let tryQ = 0.8; tryQ < 0.97; tryQ += 0.002) {
-    const ss = [];
-    for (let p = p0; p > pEnd; p *= tryQ) ss.push(p);
-    if (ss.reduce((a, b) => a + b, 0) >= height) break;
-    q = tryQ; sizes = ss;
-  }
-  const total = sizes.reduce((a, b) => a + b, 0);
+  const { y, w, cols, rows } = LAYOUT.print.band;
+  const height = LAYOUT.print.img[1] - y;
+  const p0 = w / cols;
+  // each row is q times the one above; find the q that makes the rows fill the height exactly
+  const sum = (q) => p0 * (1 - Math.pow(q, rows)) / (1 - q);
+  let lo = 0.3, hi = 0.9999;
+  for (let k = 0; k < 50; k++) { const m = (lo + hi) / 2; if (sum(m) < height) lo = m; else hi = m; }
+  const q = (lo + hi) / 2;
   let top = y;
-  return sizes.map((p, r) => {
-    const h = p * height / total;
-    const row = { r, top, h, cols: Math.max(1, Math.round(w / h)), u: r / (sizes.length - 1) };
+  return Array.from({ length: rows }, (_, r) => {
+    const h = p0 * Math.pow(q, r);
+    const row = { r, top, h, cols: Math.max(1, Math.round(w / h)), u: r / (rows - 1) };
     top += h;
     return row;
   });
@@ -435,9 +437,8 @@ function bandRows() {
 function sampleRow(s, item, row) {
   const { img } = LAYOUT.print;
   const imgTop = img[1], k = item.crop[3] / img[3];
-  // over the photo: the photo itself; above it, mirrored (a row d px above shows the photo d px below its top)
-  const a = row.top - imgTop, b = row.top + row.h - imgTop;
-  const [y0, y1] = b <= 0 ? [-b * k, -a * k] : [Math.max(0, a) * k, b * k];
+  // mirrored: a row d px above the photo shows the photo's colours d px below its top
+  const y0 = (imgTop - (row.top + row.h)) * k, y1 = (imgTop - row.top) * k;
   if (s.c.width !== row.cols) s.c.width = row.cols;
   s.c.height = 1;
   s.x.imageSmoothingQuality = 'high';
@@ -446,48 +447,17 @@ function sampleRow(s, item, row) {
 }
 
 function drawBand(c, item) {
-  const { x: X, y: Y, w, into } = LAYOUT.print.band;
-  const imgTop = LAYOUT.print.img[1];
+  const { x: X, w } = LAYOUT.print.band;
   const s = mk();
   const seed = item.i * 97 + 13;
-
-  // behind the dots, a soft mirror of the photo continues upward and fades into the cream of the page,
-  // so the gaps between the dots darken gradually instead of meeting the photo at an edge
-  const M = 150;
-  if (item.img) {
-    // just the colours: the top of the photo shrunk to a few pixels, mirrored and smoothly stretched back
-    const k = item.crop[3] / LAYOUT.print.img[3];
-    const haze = mk();
-    haze.c.width = 28; haze.c.height = 6;
-    haze.x.imageSmoothingQuality = 'high';
-    haze.x.drawImage(item.img, item.crop[0], item.crop[1], item.crop[2], M * k, 0, 0, 28, 6);
-    c.save();
-    c.imageSmoothingQuality = 'high';
-    c.translate(0, 2 * imgTop);
-    c.scale(1, -1);
-    c.drawImage(haze.c, X, imgTop, w, M);
-    c.restore();
-  }
-  const fog = c.createLinearGradient(0, imgTop - M, 0, imgTop + into);
-  for (let k = 0; k <= 10; k++) {
-    const t = k / 10;
-    fog.addColorStop(t, `rgba(${CREAM},${(1 - smooth(0, 1, t)).toFixed(3)})`);
-  }
-  c.fillStyle = fog;
-  c.fillRect(X, imgTop - M, w, M + into);
 
   bandRows().forEach((row) => {
     let g = null;
     try { g = sampleRow(s, item, row); } catch (e) { g = null; }
     const P = w / row.cols, u = row.u;
-    const over = row.top + row.h / 2 > imgTop;
-    // dots grow past touching towards the bottom, so the last rows close up into solid picture
-    const fill = mix(0.9, 1.5, smooth(0.3, 0.9, u));
-    const lighten = 0.38 * (1 - smooth(0.15, 0.6, u));
-    // few dots at the top, more and more on the way down
-    const keep = mix(0.45, 1, smooth(0, 0.55, u));
-    // random sizes and positions, calming down as the dots shrink into the photo
-    const vary = 1 - smooth(0.45, 0.85, u);
+    const lighten = 0.38 * (1 - smooth(0.2, 0.9, u));
+    // sparse: few dots at the top, more toward the photo, never all of them
+    const keep = mix(0.4, 0.8, smooth(0, 1, u));
 
     for (let col = 0; col < row.cols; col++) {
       const h = (k) => hash(col * 31 + k * 977 + seed, row.r * 53 + k);
@@ -496,21 +466,18 @@ function drawBand(c, item) {
       if (g) { R = g[col * 4]; G = g[col * 4 + 1]; B = g[col * 4 + 2]; }
       const lum = (R * 0.299 + G * 0.587 + B * 0.114) / 255;
 
-      // grey at the top, the photo's colours further down (raggedly), the true colours over the photo
-      const sat = over ? 1 : smooth(0.02, 0.45, u + (h(1) - 0.5) * 0.4);
+      // grey at the top, the photo's colours further down (raggedly), its true colours at the bottom
+      const sat = smooth(0.05, 0.75, u + (h(1) - 0.5) * 0.4);
       const grey = 145 + 72 * h(2) + 20 * (lum - 0.5);
       const fr = mix(grey, mix(R, 255, lighten), sat);
       const fg = mix(grey, mix(G, 255, lighten), sat);
       const fb = mix(grey, mix(B, 255, lighten), sat);
-      // halftone: darker colours make bigger dots, mostly in the big rows
-      const d = P * fill * (1 + (0.12 - 0.3 * lum) * (1 - u)) * (1 + (h(3) - 0.55) * 0.6 * vary);
+      // on the grid; darker colours make slightly bigger dots
+      const d = P * 0.9 * (1.06 - 0.12 * lum);
 
-      const jx = (h(5) - 0.5) * P * 0.5 * vary, jy = (h(6) - 0.5) * row.h * 0.5 * vary;
-      const cx = clamp(X + (col + 0.5) * P + jx, X + d / 2, X + w - d / 2);
-      const cy = Math.max(Y + d / 2, row.top + row.h / 2 + jy);
       c.fillStyle = `rgb(${fr | 0},${fg | 0},${fb | 0})`;
       c.beginPath();
-      c.arc(cx, cy, d / 2, 0, Math.PI * 2);
+      c.arc(X + (col + 0.5) * P, row.top + row.h / 2, Math.min(d, P * 0.96) / 2, 0, Math.PI * 2);
       c.fill();
     }
   });
@@ -529,7 +496,7 @@ function makePrint(item) {
   drawItemImage(c, item, ...L.img);
   c.save();
   c.beginPath();
-  c.rect(L.band.x, L.band.y - 2, L.band.w, L.img[1] + L.band.into - L.band.y + 2);
+  c.rect(L.band.x, L.band.y - 2, L.band.w, L.img[1] - L.band.y + 2);
   c.clip();
   drawBand(c, item);
   c.restore();
