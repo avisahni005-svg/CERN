@@ -1,4 +1,4 @@
-// Cosmic Scale: Screen + Slider, laid out exactly as the Figma frames (Screen 1120 × 1680, Slider 1120 × 213).
+// Cosmic Scale: Screen + Slider, laid out exactly as the Figma frames (Screen 2 1680 × 1289, Slider 1120 × 213).
 // The slider knob scrolls through the 55 objects; between two of them the next image grows out of the
 // centre of the current one in halftone dots. The red dot on the right of the slider saves a print
 // (the Figma "Print" frame) of the object on screen as a PNG.
@@ -10,7 +10,9 @@
 // Hands:  pinch thumb and index finger to grab the knob, move the hand to drag it, open to let go (pinch.js)
 // Text rolls over ticker-tape style when the object changes; it never runs past a red dot (titles shrink to fit).
 
-const W = 1120, H = 1680;
+const W = 1120, H = 1680;     // print (Figma "Print")
+const SW = 1680, SH = 1289;   // screen (Figma "Screen 2", landscape)
+const SLW = 1120, SLH = 213;  // slider (Figma "Slider")
 const CREAM = [250, 249, 237];
 const RED = '#ff0000';
 const FONT = '"Akkurat Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace';
@@ -32,31 +34,36 @@ const hash = (x, y) => {
 
 const LAYOUT = {
   // titleBox: how far the title may reach before it would run past a red dot (it shrinks to fit)
+  // Screen 2: wide photo, ruler across the top, title bottom left, red text bottom right
   screen: {
-    img: [160, 70, 870, 685], title: [186, 766], desc: [474, 1102],
-    titleBox: { w: 1019 - 186 - 12, h: 1102 - 766 - 10 },   // left of the right dot, above the red text
-    dots: [[160, 778], [1019, 778], [440, 1106], [1019, 1106]],
+    img: [66, 136, 1540, 819], title: [92, 966], desc: [1044, 974], descW: 526,
+    titleBox: { w: 870, h: SH - 966 - 20 },                   // left of the red text's dot, above the bottom edge
+    dots: [[66, 978], [1010, 978], [1595, 978]],
+    // the ruler is the portrait one turned a quarter turn: 10^-5 on the left, 10^30 on the right
+    ruler: [0, 1, -1, 0, 66 + 1544, 30],
   },
   print: {
-    img: [160, 422, 870, 685], title: [186, 1119], desc: [474, 1126],
+    img: [160, 422, 870, 685], title: [186, 1119], desc: [474, 1126], descW: 520,
     titleBox: { w: 1019 - 186 - 12, h: 1596 - 1119 - 40 },  // as in Figma: behind the red text, left of the right dot
     dots: [[160, 1130], [440, 1130], [1019, 1130], [687, 1596], [770, 1596], [1019, 1596]],
     logo: [160, 69.66, 870, 54.06],
     band: { x: 160, y: 171, w: 870, cols: 21, rows: 10 },     // dots from here down to the top of the image
     number: [745, 1592],      // right edge of the 24-wide box at x 721
     footer: [994, 1592],      // right edge of the 190-wide box at x 804
+    ruler: [1, 0, 0, 1, 63, 66],
   },
 };
 const TITLE = { px: 93, lh: 88, alpha: 0.2 };
 const DESC = { px: 19, lh: 23, w: 520 };
-const RULER = { x: 63, y: 66, w: 64, h: 1544, imgW: 66, imgH: 1598 };
-const LINE = { x: 93, w: 34, h: 2 };
-const ASPECT = 870 / 685;
+// The ruler box is 64 × 1544 (upright, 10^30 at the top); each layout's `ruler` matrix places it on the page.
+const RULER = { w: 64, h: 1544, imgW: 66, imgH: 1598 };
+const LINE = { x: 30, w: 34, h: 2 };    // the red marker, across the ruler 30 px in from its left side
+const ASPECT = 870 / 685;               // the print's photo
 
 // the ruler image is drawn object-fit: cover into its box; in the image, 10^L nm sits at 1443.5 − (L + 5) · 37.8
 const rs = Math.max(RULER.w / RULER.imgW, RULER.h / RULER.imgH);
-const rox = RULER.x + (RULER.w - RULER.imgW * rs) / 2;
-const roy = RULER.y + (RULER.h - RULER.imgH * rs) / 2;
+const rox = (RULER.w - RULER.imgW * rs) / 2;
+const roy = (RULER.h - RULER.imgH * rs) / 2;
 const rulerY = (L) => roy + rs * (1443.5 - (L + 5) * 37.8);
 
 /* ---------- state ---------- */
@@ -111,8 +118,16 @@ function loadItems() {
   });
 }
 
+// object-fit: cover crop of an item's photo for a frame of this shape (cached per shape)
+function cropOf(item, aspect) {
+  item.crops = item.crops || {};
+  const key = aspect.toFixed(4);
+  if (!item.crops[key]) item.crops[key] = cover(item.img.naturalWidth, item.img.naturalHeight, aspect);
+  return item.crops[key];
+}
+
 function drawItemImage(c, item, x, y, w, h) {
-  if (item.img) c.drawImage(item.img, ...item.crop, x, y, w, h);
+  if (item.img) c.drawImage(item.img, ...cropOf(item, w / h), x, y, w, h);
   else { c.fillStyle = 'rgba(0,0,0,0.06)'; c.fillRect(x, y, w, h); }
 }
 
@@ -201,12 +216,12 @@ function titleCells(c, item, x, y, box) {
   return [];
 }
 
-function descCells(c, item, x, y) {
+function descCells(c, item, x, y, w = DESC.w) {
   const text = DESCRIPTIONS[item.slug] || '';
   const bl = baseline(c, DESC.px, DESC.lh);
   c.font = font(DESC.px);
   const cells = [];
-  wrap(c, text, DESC.w).forEach((l, r) => pushCells(c, cells, l, x, y + r * DESC.lh + bl, DESC.px, r, 0));
+  wrap(c, text, w).forEach((l, r) => pushCells(c, cells, l, x, y + r * DESC.lh + bl, DESC.px, r, 0));
   return cells;
 }
 
@@ -277,19 +292,22 @@ function drawRedDots(c, pts) {
   pts.forEach(([x, y]) => { c.beginPath(); c.arc(x + 5.5, y + 5.5, 5.5, 0, Math.PI * 2); c.fill(); });
 }
 
-function drawRuler(c, L) {
+function drawRuler(c, L, m) {
+  c.save();
+  c.transform(...m);
   if (assets.ruler) {
     c.save();
     c.beginPath();
-    c.rect(RULER.x, RULER.y, RULER.w, RULER.h);
+    c.rect(0, 0, RULER.w, RULER.h);
     c.clip();
     c.globalCompositeOperation = 'exclusion';
     c.drawImage(assets.ruler, rox, roy, RULER.imgW * rs, RULER.imgH * rs);
     c.restore();
   }
-  const y = clamp(rulerY(L), RULER.y, RULER.y + RULER.h);
+  const y = clamp(rulerY(L), 0, RULER.h);
   c.fillStyle = RED;
   c.fillRect(LINE.x, y - LINE.h / 2, LINE.w, LINE.h);
+  c.restore();
 }
 
 /* ---------- screen: halftone merge between two objects ---------- */
@@ -307,10 +325,10 @@ function merge(c, A, B, p, fx, fy, fw, fh, k) {
   [buf.a, buf.b].forEach((s) => { if (s.c.width !== cols || s.c.height !== rows) { s.c.width = cols; s.c.height = rows; } });
 
   const s = Math.max(0.002, ease(p));
-  buf.a.x.drawImage(A.img, ...A.crop, 0, 0, cols, rows);
+  buf.a.x.drawImage(A.img, ...cropOf(A, fw / fh), 0, 0, cols, rows);
   buf.b.x.clearRect(0, 0, cols, rows);
   const bw = cols * s, bh = rows * s;
-  buf.b.x.drawImage(B.img, ...B.crop, (cols - bw) / 2, (rows - bh) / 2, bw, bh);
+  buf.b.x.drawImage(B.img, ...cropOf(B, fw / fh), (cols - bw) / 2, (rows - bh) / 2, bw, bh);
   const da = buf.a.x.getImageData(0, 0, cols, rows).data;
   const db = buf.b.x.getImageData(0, 0, cols, rows).data;
   const o = new Uint8ClampedArray(cols * rows * 4);
@@ -374,7 +392,7 @@ function drawScreen() {
   const k = App.k;
   ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.fillStyle = `rgb(${CREAM})`;
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(0, 0, SW, SH);
 
   const L = LAYOUT.screen;
   const t = clamp(App.tShown, 0, N - 1);
@@ -385,7 +403,7 @@ function drawScreen() {
   if (p < 0.015) drawItemImage(ctx, A, x, y, w, h);
   else if (p > 0.985) drawItemImage(ctx, B, x, y, w, h);
   else if (A.img && B.img && App.pixelsOk) {
-    try { merge(ctx, A, B, p, x, y, w, h, Math.min(k, 1.25)); }
+    try { merge(ctx, A, B, p, x, y, w, h, Math.min(k, 1)); }
     catch (e) { App.pixelsOk = false; } // file:// pages can't read image pixels: plain crossfade instead
   }
   if (p >= 0.015 && p <= 0.985 && !(A.img && B.img && App.pixelsOk)) {
@@ -402,7 +420,7 @@ function drawScreen() {
   if (shown !== App.textItem) {
     const item = ITEMS[shown];
     if (!item.screenText) {
-      item.screenText = { title: titleCells(ctx, item, ...L.title, L.titleBox), desc: descCells(ctx, item, ...L.desc) };
+      item.screenText = { title: titleCells(ctx, item, ...L.title, L.titleBox), desc: descCells(ctx, item, ...L.desc, L.descW) };
     }
     const old = App.tapes;
     App.tapes = {
@@ -414,7 +432,7 @@ function drawScreen() {
   const now = performance.now();
   drawTape(ctx, App.tapes.title, now, `rgba(0,0,0,${TITLE.alpha})`);
   drawTape(ctx, App.tapes.desc, now, RED);
-  drawRuler(ctx, mix(A.log, B.log, p));
+  drawRuler(ctx, mix(A.log, B.log, p), L.ruler);
 }
 
 /* ---------- print ---------- */
@@ -509,7 +527,7 @@ function makePrint(item) {
   if (assets.logo) c.drawImage(assets.logo, ...L.logo);
 
   drawRedDots(c, L.dots);
-  drawCells(c, descCells(c, item, ...L.desc), RED);
+  drawCells(c, descCells(c, item, ...L.desc, L.descW), RED);
   drawCells(c, titleCells(c, item, ...L.title, L.titleBox), `rgba(0,0,0,${TITLE.alpha})`); // big text on top
 
   c.font = font(DESC.px);
@@ -521,7 +539,7 @@ function makePrint(item) {
   c.fillText('THE COSMIC SCALE', L.footer[0], L.footer[1] + bl);
   c.textAlign = 'left';
 
-  drawRuler(c, item.log);
+  drawRuler(c, item.log, L.ruler);
   return cv;
 }
 
@@ -648,25 +666,26 @@ function layout() {
   let s, sx = 0, sy = 0, lx = 0, ly = 0;
 
   if (App.view === 'screen') {
-    s = Math.min(vw / W, vh / H);
-    sx = (vw - W * s) / 2; sy = (vh - H * s) / 2;
+    s = Math.min(vw / SW, vh / SH);
+    sx = (vw - SW * s) / 2; sy = (vh - SH * s) / 2;
   } else if (App.view === 'slider') {
-    s = Math.min(vw / W, vh / 213);
-    lx = (vw - W * s) / 2; ly = (vh - 213 * s) / 2;
+    s = Math.min(vw / SLW, vh / SLH);
+    lx = (vw - SLW * s) / 2; ly = (vh - SLH * s) / 2;
   } else {
     const m = 16;
-    s = Math.min((vw - 2 * m) / W, (vh - 2 * m) / (H + GAP + 213));
-    sx = lx = (vw - W * s) / 2;
-    sy = (vh - (H + GAP + 213) * s) / 2;
-    ly = sy + (H + GAP) * s;
+    s = Math.min((vw - 2 * m) / SW, (vh - 2 * m) / (SH + GAP + SLH));
+    sx = (vw - SW * s) / 2;
+    lx = (vw - SLW * s) / 2;
+    sy = (vh - (SH + GAP + SLH) * s) / 2;
+    ly = sy + (SH + GAP) * s;
   }
 
   canvas.style.display = App.view === 'slider' ? 'none' : 'block';
   slider.style.display = App.view === 'screen' ? 'none' : 'block';
-  Object.assign(canvas.style, { left: sx + 'px', top: sy + 'px', width: W * s + 'px', height: H * s + 'px' });
-  Object.assign(slider.style, { left: lx + 'px', top: ly + 'px', width: W * s + 'px', height: 213 * s + 'px' });
+  Object.assign(canvas.style, { left: sx + 'px', top: sy + 'px', width: SW * s + 'px', height: SH * s + 'px' });
+  Object.assign(slider.style, { left: lx + 'px', top: ly + 'px', width: SLW * s + 'px', height: SLH * s + 'px' });
   App.k = Math.min(2, s * dpr);
-  const cw = Math.round(W * App.k), ch = Math.round(H * App.k);
+  const cw = Math.round(SW * App.k), ch = Math.round(SH * App.k);
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
   App.dirty = true;
 }

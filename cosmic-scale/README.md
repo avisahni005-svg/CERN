@@ -1,6 +1,6 @@
 # Cosmic Scale: screen + slider
 
-The Figma "Cosmic Scale" design as a working piece: a **Screen** (1120 × 1680) and a **Slider** (1120 × 213).
+The Figma "Cosmic Scale" design as a working piece: a **Screen** (the landscape "Screen 2" frame, 1680 × 1289) and a **Slider** (1120 × 213). Prints follow the portrait "Print" frame.
 
 - **Slider knob**: drag it (or click the track) to scroll through the 55 objects, Higgs boson on the left to the Coma cluster on the right. Between two objects, the next image grows out of the centre of the current one in halftone dots, and the red line on the ruler follows the size. On release it settles on the nearest object. Halfway between two objects the text rolls over to the new one like ticker tape: each character flicks through other letters and lands, sweeping left to right.
 - **Red dot on the right**: saves a print of the object on screen as a PNG (2240 × 3360), laid out like the Figma "Print" frame. Above the photo, ten rows of gridded dots get smaller row by row, from big and grey at the top to the photo's colours at its edge, with some dots left out (fewer at the top). The big title sits on top of the red text, as in the Figma layers.
@@ -13,7 +13,7 @@ The Figma "Cosmic Scale" design as a working piece: a **Screen** (1120 × 1680) 
 | URL | Shows |
 | --- | --- |
 | `index.html` | both, the slider under the screen |
-| `index.html#screen` | the screen only (e.g. on a portrait monitor) |
+| `index.html#screen` | the screen only (e.g. on a landscape monitor) |
 | `index.html#slider` | the slider only (e.g. on a touch screen) |
 
 Windows of the same page on one computer stay in sync, so `#screen` and `#slider` can run on two displays.
