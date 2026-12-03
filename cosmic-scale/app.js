@@ -7,6 +7,7 @@
 //         index.html#screen   only the screen (e.g. on a portrait monitor)
 //         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
 // Keys:   ← → (or ↑ ↓) step · P save a print · F fullscreen
+// Text rolls over ticker-tape style when the object changes; it never runs past a red dot (titles shrink to fit).
 
 const W = 1120, H = 1680;
 const CREAM = [250, 249, 237];
@@ -29,20 +30,23 @@ const hash = (x, y) => {
 /* ---------- layout (Figma coordinates) ---------- */
 
 const LAYOUT = {
+  // titleBox: how far the title may reach before it would run past a red dot (it shrinks to fit)
   screen: {
-    img: [160, 70, 870, 685], title: [186, 767], desc: [474, 1008],
-    dots: [[160, 778], [1019, 778], [440, 1012], [1019, 1012]],
+    img: [160, 70, 870, 685], title: [186, 766], desc: [474, 1102],
+    titleBox: { w: 1019 - 186 - 12, h: 1102 - 766 - 10 },   // left of the right dot, above the red text
+    dots: [[160, 778], [1019, 778], [440, 1106], [1019, 1106]],
   },
   print: {
     img: [160, 422, 870, 685], title: [186, 1119], desc: [474, 1126],
+    titleBox: { w: 440 - 186 - 12, h: 1596 - 1119 - 40 },   // left of the dot that starts the red text
     dots: [[160, 1130], [440, 1130], [1019, 1130], [687, 1596], [770, 1596], [1019, 1596]],
     logo: [160, 69.66, 870, 54.06],
-    band: { x: 160, y: 171, w: 870, cols: 21, rows: 9 },
+    band: { x: 160, y: 171, w: 870, cols: 21 },               // dots from here down to the top of the image
     number: [745, 1592],      // right edge of the 24-wide box at x 721
     footer: [994, 1592],      // right edge of the 190-wide box at x 804
   },
 };
-const TITLE = { px: 93, lh: 88, w: 870, alpha: 0.2 };
+const TITLE = { px: 93, lh: 88, alpha: 0.2 };
 const DESC = { px: 19, lh: 23, w: 520 };
 const RULER = { x: 63, y: 66, w: 64, h: 1544, imgW: 66, imgH: 1598 };
 const LINE = { x: 93, w: 34, h: 2 };
@@ -64,6 +68,8 @@ const App = {
   dirty: true,
   k: 1,         // screen canvas pixels per Figma pixel
   pixelsOk: true,
+  textItem: -1, // the object whose text is on screen
+  tapes: null,  // the ticker-tape text animations for the title and the red text
 };
 
 const assets = { ruler: null, logo: null };
@@ -136,45 +142,127 @@ function wrap(c, text, maxW) {
   return lines;
 }
 
-// "1.6 × 10^-9" + " NM" with a raised exponent, on baseline y
-function drawSize(c, str, x, y, px) {
+/* Text is laid out as character cells (it's a monospace face), so a change of object can roll each
+   character through other letters before it lands, sweeping left to right like ticker tape. */
+
+const TITLE_SPEED = { c: 0.032, r: 0.075 }; // seconds of sweep per column / per row
+const DESC_SPEED = { c: 0.011, r: 0.03 };
+const ROLL = 0.26;                          // how long each character rolls before it lands
+
+function pushCells(c, cells, str, x, y, px, r, c0) {
+  c.font = font(px);
+  for (let k = 0; k < str.length; k++) {
+    cells.push({ ch: str[k], x: x + c.measureText(str.slice(0, k)).width, y, px, r, c: c0 + k });
+  }
+  return x + c.measureText(str).width;
+}
+
+// "1.6 × 10^-9" + " NM", the exponent raised and smaller
+function sizeCells(c, cells, str, x, y, px, r) {
   const m = str.match(/^(.*10)\^(-?\d+)$/);
-  c.font = font(px);
-  if (!m) { c.fillText(str + ' NM', x, y); return; }
-  c.fillText(m[1], x, y);
-  let w = c.measureText(m[1]).width;
+  if (!m) { pushCells(c, cells, str + ' NM', x, y, px, r, 0); return; }
+  let cx = pushCells(c, cells, m[1], x, y, px, r, 0);
   const e = m[2].replace('-', '−');
-  c.font = font(px * 0.58);
-  c.fillText(e, x + w + px * 0.04, y - px * 0.36);
-  w += px * 0.04 + c.measureText(e).width;
-  c.font = font(px);
-  c.fillText(' NM', x + w, y);
+  cx = pushCells(c, cells, e, cx + px * 0.04, y - px * 0.36, px * 0.58, r, m[1].length);
+  pushCells(c, cells, ' NM', cx, y, px, r, m[1].length + e.length);
 }
 
-function drawTitle(c, item, x, y, alpha) {
-  if (alpha <= 0) return;
-  c.textAlign = 'left';
-  c.textBaseline = 'alphabetic';
-  const bl = baseline(c, TITLE.px, TITLE.lh);
-  c.font = font(TITLE.px);
-  c.fillStyle = `rgba(0,0,0,${TITLE.alpha * alpha})`;
-  const lines = wrap(c, item.name, TITLE.w);
-  lines.forEach((l, k) => c.fillText(l, x, y + k * TITLE.lh + bl));
-  drawSize(c, item.size, x, y + lines.length * TITLE.lh + bl, TITLE.px);
+function sizeWidth(c, str, px) {
+  const cells = [];
+  sizeCells(c, cells, str, 0, 0, px, 0);
+  const last = cells[cells.length - 1];
+  c.font = font(last.px);
+  return last.x + c.measureText(last.ch).width;
 }
 
-function drawDesc(c, item, x, y, alpha) {
-  const text = DESCRIPTIONS[item.slug];
-  if (alpha <= 0 || !text) return;
-  c.textAlign = 'left';
-  c.textBaseline = 'alphabetic';
+// name, then size; the largest size up to 93 px that keeps it inside the box (so it never runs past a red dot)
+function titleCells(c, item, x, y, box) {
+  for (let px = TITLE.px; px >= 12; px--) {
+    const lh = px * (TITLE.lh / TITLE.px);
+    c.font = font(px);
+    const lines = wrap(c, item.name, box.w);
+    c.font = font(px);
+    const wide = lines.some((l) => c.measureText(l).width > box.w) || sizeWidth(c, item.size, px) > box.w;
+    if (wide || (lines.length + 1) * lh > box.h) continue;
+    const bl = baseline(c, px, lh);
+    const cells = [];
+    lines.forEach((l, r) => pushCells(c, cells, l, x, y + r * lh + bl, px, r, 0));
+    sizeCells(c, cells, item.size, x, y + lines.length * lh + bl, px, lines.length);
+    return cells;
+  }
+  return [];
+}
+
+function descCells(c, item, x, y) {
+  const text = DESCRIPTIONS[item.slug] || '';
   const bl = baseline(c, DESC.px, DESC.lh);
   c.font = font(DESC.px);
-  c.globalAlpha = alpha;
-  c.fillStyle = RED;
-  wrap(c, text, DESC.w).forEach((l, k) => c.fillText(l, x, y + k * DESC.lh + bl));
-  c.globalAlpha = 1;
+  const cells = [];
+  wrap(c, text, DESC.w).forEach((l, r) => pushCells(c, cells, l, x, y + r * DESC.lh + bl, DESC.px, r, 0));
+  return cells;
 }
+
+function drawCell(c, cell, ch) {
+  if (ch === ' ') return;
+  if (c._px !== cell.px) { c.font = font(cell.px); c._px = cell.px; }
+  c.fillText(ch, cell.x, cell.y);
+}
+
+function drawCells(c, cells, color) {
+  c.textAlign = 'left';
+  c.textBaseline = 'alphabetic';
+  c.fillStyle = color;
+  c._px = null;
+  cells.forEach((cell) => drawCell(c, cell, cell.ch));
+}
+
+const SETS = {
+  upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+  lower: 'abcdefghijklmnopqrstuvwxyz',
+  digit: '0123456789',
+  other: '+-=×/#%*<>.,:',
+};
+function rollChar(base, key, now, seed) {
+  const set = /[A-Z]/.test(base) ? SETS.upper : /[a-z]/.test(base) ? SETS.lower : /\d/.test(base) ? SETS.digit : SETS.other;
+  return set[Math.floor(hash(key + seed, Math.floor(now / 55)) * set.length)];
+}
+
+function makeTape(to, from, speed) {
+  const tape = { to, from: from || [], speed, seed: (Math.random() * 1e6) | 0, t0: performance.now(), end: 0 };
+  const key = (cell) => cell.r * 1000 + cell.c;
+  tape.toMap = new Map(to.map((cell) => [key(cell), cell]));
+  tape.delay = (cell) => 0.05 + cell.c * speed.c + cell.r * speed.r + hash(key(cell), tape.seed) * 0.12;
+  tape.key = key;
+  [...to, ...tape.from].forEach((cell) => { tape.end = Math.max(tape.end, tape.delay(cell)); });
+  return tape;
+}
+
+// draw a tape at time now: old characters, rolling ones, then the new ones, column by column
+function drawTape(c, tape, now, color) {
+  const el = (now - tape.t0) / 1000;
+  c.textAlign = 'left';
+  c.textBaseline = 'alphabetic';
+  c.fillStyle = color;
+  c._px = null;
+  const fromMap = new Map();
+  tape.from.forEach((cell) => {
+    const k = tape.key(cell), d = tape.delay(cell);
+    fromMap.set(k, cell);
+    if (el < d - ROLL) drawCell(c, cell, cell.ch);
+    else if (el < d && !tape.toMap.has(k) && cell.ch !== ' ') drawCell(c, cell, rollChar(cell.ch, k, now, tape.seed));
+  });
+  tape.to.forEach((cell) => {
+    const k = tape.key(cell), d = tape.delay(cell);
+    if (el >= d) drawCell(c, cell, cell.ch);
+    else if (el >= d - ROLL) {
+      const old = fromMap.get(k);
+      const base = cell.ch !== ' ' ? cell.ch : old ? old.ch : ' ';
+      if (base !== ' ') drawCell(c, cell, rollChar(base, k, now, tape.seed));
+    }
+  });
+}
+
+const tapeDone = (tape, now) => (now - tape.t0) / 1000 > tape.end + 0.02;
 
 function drawRedDots(c, pts) {
   c.fillStyle = RED;
@@ -296,88 +384,110 @@ function drawScreen() {
   }
 
   drawRedDots(ctx, L.dots);
-  // the old labels hand over to the new ones halfway through
-  const aA = 1 - smooth(0.3, 0.5, p), aB = i === N - 1 ? 0 : smooth(0.5, 0.7, p);
-  drawTitle(ctx, A, ...L.title, aA);
-  drawTitle(ctx, B, ...L.title, aB);
-  drawDesc(ctx, A, ...L.desc, aA);
-  drawDesc(ctx, B, ...L.desc, aB);
+
+  // halfway between two objects the text rolls over to the new one, ticker-tape style
+  const shown = clamp(Math.round(t), 0, N - 1);
+  if (shown !== App.textItem) {
+    const item = ITEMS[shown];
+    if (!item.screenText) {
+      item.screenText = { title: titleCells(ctx, item, ...L.title, L.titleBox), desc: descCells(ctx, item, ...L.desc) };
+    }
+    const old = App.tapes;
+    App.tapes = {
+      title: makeTape(item.screenText.title, old && old.title.to, TITLE_SPEED),
+      desc: makeTape(item.screenText.desc, old && old.desc.to, DESC_SPEED),
+    };
+    App.textItem = shown;
+  }
+  const now = performance.now();
+  drawTape(ctx, App.tapes.title, now, `rgba(0,0,0,${TITLE.alpha})`);
+  drawTape(ctx, App.tapes.desc, now, RED);
   drawRuler(ctx, mix(A.log, B.log, p));
 }
 
 /* ---------- print ---------- */
 
-// the image's colours on the band's grid (the image keeps going upward, mirrored)
-function sampleGrid(item, cols, rows) {
-  const s = mk();
-  s.c.width = cols; s.c.height = rows;
-  s.x.imageSmoothingQuality = 'high';
-  s.x.drawImage(item.img, ...item.crop, 0, 0, cols, rows);
-  return s.x.getImageData(0, 0, cols, rows).data;
+// Above the photo, the photo turns into halftone: big grey dots at the top, shrinking row by row and
+// taking on the photo's colours, until they are so small and close that they become the image.
+// Each row samples the photo mirrored upward from its top edge, so the colours run straight into it.
+function bandRows() {
+  const { y, w, cols } = LAYOUT.print.band;
+  const height = LAYOUT.print.img[1] - y;
+  const q = 0.84;                   // each row is this much smaller than the one above
+  const sizes = [];
+  for (let p = w / cols; p > 1.6; p *= q) sizes.push(p);
+  const total = sizes.reduce((a, b) => a + b, 0);
+  let top = y;
+  return sizes.map((p, r) => {
+    const h = p * height / total;
+    const row = { r, top, h, cols: Math.max(1, Math.round(w / h)), u: r / (sizes.length - 1) };
+    top += h;
+    return row;
+  });
 }
 
-// dots over the top of the image: grey and solid at the top, taking on the photo's colours on the way down,
-// then thinning out and turning see-through as they run into the image
+function sampleRow(s, item, row) {
+  const { img } = LAYOUT.print;
+  const imgTop = img[1], k = item.crop[3] / img[3];
+  // mirrored: a row d px above the photo shows the photo's colours d px below its top
+  const y0 = (imgTop - (row.top + row.h)) * k, y1 = (imgTop - row.top) * k;
+  if (s.c.width !== row.cols) s.c.width = row.cols;
+  s.c.height = 1;
+  s.x.imageSmoothingQuality = 'high';
+  s.x.drawImage(item.img, item.crop[0], item.crop[1] + y0, item.crop[2], Math.max(0.5, y1 - y0), 0, 0, row.cols, 1);
+  return s.x.getImageData(0, 0, row.cols, 1).data;
+}
+
 function drawBand(c, item) {
-  const { x: X, y: Y, w, cols, rows } = LAYOUT.print.band;
-  const P = w / cols;
-  const imgTop = LAYOUT.print.img[1];
-  const over0 = Math.round((imgTop - Y) / P); // first row over the image (6)
-  const gRows = Math.ceil(LAYOUT.print.img[3] / P);
-  let g = null;
-  try { g = sampleGrid(item, cols, gRows); } catch (e) { g = null; }
+  const { x: X, w } = LAYOUT.print.band;
+  const s = mk();
   const seed = item.i * 97 + 13;
 
-  for (let r = 0; r < rows; r++) {
-    for (let col = 0; col < cols; col++) {
-      const h1 = hash(col + seed, r), h2 = hash(r + 501, col + seed * 3), h3 = hash(col * 7 + seed, r * 13 + 3);
-      const over = r >= over0;
-      const gr = over ? r - over0 : over0 - 1 - r; // mirror above the image
+  bandRows().forEach((row) => {
+    let g = null;
+    try { g = sampleRow(s, item, row); } catch (e) { g = null; }
+    const P = w / row.cols, u = row.u;
+    // how far along: dots grow past touching near the bottom so the last rows read as solid picture
+    const fill = mix(0.93, 1.48, smooth(0.25, 0.95, u));
+    const lighten = 0.42 * (1 - smooth(0.25, 0.85, u));
+
+    for (let col = 0; col < row.cols; col++) {
+      const h1 = hash(col + seed, row.r), h2 = hash(row.r + 501, col + seed * 3), h3 = hash(col * 7 + seed, row.r * 13 + 3);
       let R = 128, G = 128, B = 128;
-      if (g) { const j = (Math.min(gRows - 1, gr) * cols + col) * 4; R = g[j]; G = g[j + 1]; B = g[j + 2]; }
+      if (g) { R = g[col * 4]; G = g[col * 4 + 1]; B = g[col * 4 + 2]; }
       const lum = (R * 0.299 + G * 0.587 + B * 0.114) / 255;
 
-      // pastel version of the photo colour
-      const pr = mix(R, 255, 0.42), pg = mix(G, 255, 0.42), pb = mix(B, 255, 0.42);
+      // grey at the top, the photo's colours further down (raggedly), the true colours at the photo
+      const sat = smooth(0.05, 0.5, u + (h1 - 0.5) * 0.35);
       const grey = 150 + 62 * h2 + 20 * (lum - 0.5);
+      let fr = mix(grey, mix(R, 255, lighten), sat);
+      let fg = mix(grey, mix(G, 255, lighten), sat);
+      let fb = mix(grey, mix(B, 255, lighten), sat);
+      // halftone: lighter colours make slightly smaller dots, mostly in the big rows
+      let d = P * fill * (1 - 0.22 * lum * sat * (1 - u));
 
-      // how much of the photo's colour has reached this dot: none at the top, ragged, all of it at the image
-      const reach = over ? 1 : clamp((r + 1) / over0 + (h1 - 0.5) * 0.7, 0, 1);
-      const sat = smooth(0.45, 0.95, reach);
-      let fr = mix(grey, pr, sat), fg = mix(grey, pg, sat), fb = mix(grey, pb, sat);
-      let d = P * mix(0.93, 0.95 - 0.26 * lum, sat);
-      let alpha = 1;
-
-      if (over) {
-        const deep = (r - over0 + 1) / (rows - over0); // 1/3, 2/3, 1
-        if (h3 < 0.06 + 0.16 * deep) continue;        // thinning out into the photo
-        if (h2 < 0.45) { alpha = 0.3 + 0.35 * h1; }   // see-through: the photo shows through
-        else { alpha = 0.92 - 0.3 * deep * h1; const gy = 170 + 50 * h3; fr = mix(fr, gy, 0.55); fg = mix(fg, gy, 0.55); fb = mix(fb, gy, 0.55); }
-        d = P * (0.9 + 0.05 * h1);
-      } else {
-        if (h3 < 0.025) continue;                     // a few missing dots
-        if (h3 > 0.965) { fr = mix(fr, 250, 0.8); fg = mix(fg, 249, 0.8); fb = mix(fb, 237, 0.8); d = P * 0.74; } // faint ones
+      if (u < 0.3) {
+        if (h3 < 0.03) continue;                                  // a few missing dots up top
+        if (h3 > 0.97) { fr = mix(fr, 250, 0.8); fg = mix(fg, 249, 0.8); fb = mix(fb, 237, 0.8); d = P * 0.74; }
       }
 
-      const cx = X + (col + 0.5) * P, cy = Y + (r + 0.5) * P;
-      c.globalAlpha = alpha;
+      const cx = X + (col + 0.5) * P, cy = row.top + row.h / 2;
       c.fillStyle = `rgb(${fr | 0},${fg | 0},${fb | 0})`;
       c.beginPath();
       c.arc(cx, cy, d / 2, 0, Math.PI * 2);
       c.fill();
-      // thin outline on the grey ones
-      const edge = (1 - sat) * (over ? 0.5 : 1);
+      const edge = (1 - sat) * (1 - smooth(0.2, 0.5, u)); // thin outline on the big grey ones
       if (edge > 0.05) {
-        c.globalAlpha = alpha * 0.28 * edge;
+        c.globalAlpha = 0.28 * edge;
         c.strokeStyle = '#000';
         c.lineWidth = 0.8;
         c.beginPath();
         c.arc(cx, cy, d / 2 - 0.4, 0, Math.PI * 2);
         c.stroke();
+        c.globalAlpha = 1;
       }
     }
-  }
-  c.globalAlpha = 1;
+  });
 }
 
 function makePrint(item) {
@@ -391,12 +501,17 @@ function makePrint(item) {
   c.fillRect(0, 0, W, H);
 
   drawItemImage(c, item, ...L.img);
+  c.save();
+  c.beginPath();
+  c.rect(L.band.x, L.band.y - 2, L.band.w, L.img[1] - L.band.y + 2);
+  c.clip();
   drawBand(c, item);
+  c.restore();
   if (assets.logo) c.drawImage(assets.logo, ...L.logo);
 
   drawRedDots(c, L.dots);
-  drawTitle(c, item, ...L.title, 1);
-  drawDesc(c, item, ...L.desc, 1);
+  drawCells(c, titleCells(c, item, ...L.title, L.titleBox), `rgba(0,0,0,${TITLE.alpha})`);
+  drawCells(c, descCells(c, item, ...L.desc), RED);
 
   c.font = font(DESC.px);
   c.fillStyle = RED;
@@ -569,7 +684,8 @@ function frame(now) {
   const d = App.tTarget - App.tShown;
   App.tShown = Math.abs(d) < 0.0008 ? App.tTarget : App.tShown + d * (1 - Math.exp(-dt * rate));
 
-  if (App.tShown !== lastShown || App.dirty) {
+  const rolling = App.tapes && !(tapeDone(App.tapes.title, now) && tapeDone(App.tapes.desc, now));
+  if (App.tShown !== lastShown || App.dirty || rolling) {
     knob.setAttribute('cx', knobX(App.dragging ? App.tTarget : App.tShown).toFixed(2));
     if (App.view !== 'slider') drawScreen();
     lastShown = App.tShown;

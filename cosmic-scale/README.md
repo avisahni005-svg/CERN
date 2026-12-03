@@ -2,8 +2,9 @@
 
 The Figma "Cosmic Scale" design as a working piece: a **Screen** (1120 × 1680) and a **Slider** (1120 × 213).
 
-- **Slider knob**: drag it (or click the track) to scroll through the 55 objects, Higgs boson on the left to the Coma cluster on the right. Between two objects, the next image grows out of the centre of the current one in halftone dots, and the red line on the ruler follows the size. On release it settles on the nearest object.
-- **Red dot on the right**: saves a print of the object on screen as a PNG (2240 × 3360), laid out like the Figma "Print" frame. A band of dots sits over the top of the photo: grey at the top, taking on the photo's colours, then thinning out into the image.
+- **Slider knob**: drag it (or click the track) to scroll through the 55 objects, Higgs boson on the left to the Coma cluster on the right. Between two objects, the next image grows out of the centre of the current one in halftone dots, and the red line on the ruler follows the size. On release it settles on the nearest object. Halfway between two objects the text rolls over to the new one like ticker tape: each character flicks through other letters and lands, sweeping left to right.
+- **Red dot on the right**: saves a print of the object on screen as a PNG (2240 × 3360), laid out like the Figma "Print" frame. Above the photo, rows of dots go from big and grey to smaller and smaller, taking on the photo's colours until they become the image.
+- No text runs past a red dot: a title that would shrinks to fit (on the print, it stays left of the dot that starts the red text).
 - Keys: `←` `→` step, `P` save a print, `F` fullscreen. The mouse wheel over the screen scrolls too.
 
 ## Views
