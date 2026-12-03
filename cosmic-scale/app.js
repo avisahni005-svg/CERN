@@ -38,7 +38,7 @@ const LAYOUT = {
   },
   print: {
     img: [160, 422, 870, 685], title: [186, 1119], desc: [474, 1126],
-    titleBox: { w: 440 - 186 - 12, h: 1596 - 1119 - 40 },   // left of the dot that starts the red text
+    titleBox: { w: 1019 - 186 - 12, h: 1596 - 1119 - 40 },  // as in Figma: behind the red text, left of the right dot
     dots: [[160, 1130], [440, 1130], [1019, 1130], [687, 1596], [770, 1596], [1019, 1596]],
     logo: [160, 69.66, 870, 54.06],
     band: { x: 160, y: 171, w: 870, cols: 21 },               // dots from here down to the top of the image
@@ -451,41 +451,34 @@ function drawBand(c, item) {
     const fill = mix(0.93, 1.48, smooth(0.25, 0.95, u));
     const lighten = 0.42 * (1 - smooth(0.25, 0.85, u));
 
+    // few dots at the top, more and more on the way down
+    const keep = mix(0.5, 1, smooth(0, 0.7, u));
     for (let col = 0; col < row.cols; col++) {
-      const h1 = hash(col + seed, row.r), h2 = hash(row.r + 501, col + seed * 3), h3 = hash(col * 7 + seed, row.r * 13 + 3);
+      const h = (k) => hash(col * 31 + k * 977 + seed, row.r * 53 + k);
+      if (h(0) > keep) continue;
       let R = 128, G = 128, B = 128;
       if (g) { R = g[col * 4]; G = g[col * 4 + 1]; B = g[col * 4 + 2]; }
       const lum = (R * 0.299 + G * 0.587 + B * 0.114) / 255;
 
       // grey at the top, the photo's colours further down (raggedly), the true colours at the photo
-      const sat = smooth(0.05, 0.5, u + (h1 - 0.5) * 0.35);
-      const grey = 150 + 62 * h2 + 20 * (lum - 0.5);
+      const sat = smooth(0.05, 0.55, u + (h(1) - 0.5) * 0.5);
+      const grey = 145 + 72 * h(2) + 20 * (lum - 0.5);
       let fr = mix(grey, mix(R, 255, lighten), sat);
       let fg = mix(grey, mix(G, 255, lighten), sat);
       let fb = mix(grey, mix(B, 255, lighten), sat);
-      // halftone: lighter colours make slightly smaller dots, mostly in the big rows
-      let d = P * fill * (1 - 0.22 * lum * sat * (1 - u));
+      // random sizes (less so near the photo, where they have to close up), lighter = a bit smaller
+      const vary = 1 - smooth(0.6, 1, u);
+      let d = P * fill * (1 - 0.22 * lum * sat * (1 - u)) * (1 + (h(3) - 0.6) * 0.55 * vary);
+      if (u < 0.35 && h(4) > 0.93) { fr = mix(fr, 250, 0.8); fg = mix(fg, 249, 0.8); fb = mix(fb, 237, 0.8); d *= 0.8; } // faint ones
 
-      if (u < 0.3) {
-        if (h3 < 0.03) continue;                                  // a few missing dots up top
-        if (h3 > 0.97) { fr = mix(fr, 250, 0.8); fg = mix(fg, 249, 0.8); fb = mix(fb, 237, 0.8); d = P * 0.74; }
-      }
-
-      const cx = X + (col + 0.5) * P, cy = row.top + row.h / 2;
+      // loose positions: knocked off the grid, most at the top
+      const jx = (h(5) - 0.5) * P * 0.45 * vary, jy = (h(6) - 0.5) * row.h * 0.4 * vary;
+      const cx = clamp(X + (col + 0.5) * P + jx, X + d / 2, X + w - d / 2);
+      const cy = Math.max(LAYOUT.print.band.y + d / 2, row.top + row.h / 2 + jy);
       c.fillStyle = `rgb(${fr | 0},${fg | 0},${fb | 0})`;
       c.beginPath();
       c.arc(cx, cy, d / 2, 0, Math.PI * 2);
       c.fill();
-      const edge = (1 - sat) * (1 - smooth(0.2, 0.5, u)); // thin outline on the big grey ones
-      if (edge > 0.05) {
-        c.globalAlpha = 0.28 * edge;
-        c.strokeStyle = '#000';
-        c.lineWidth = 0.8;
-        c.beginPath();
-        c.arc(cx, cy, d / 2 - 0.4, 0, Math.PI * 2);
-        c.stroke();
-        c.globalAlpha = 1;
-      }
     }
   });
 }
