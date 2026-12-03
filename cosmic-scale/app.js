@@ -337,12 +337,12 @@ function merge(c, A, B, p, fx, fy, fw, fh, k) {
 function halftone(c, cells, cols, rows, bx, by, pw, ph, fx, fy, fw, fh) {
   const n = cols * rows;
   const cell = Math.min(bx, by);
-  const maxR = Math.max(0.5, cell / 2 - 0.5); // room for the anti-aliased edge inside the cell
+  const maxR = Math.max(0.5, cell / 2 - 0.3); // just room for the anti-aliased edge inside the cell
   const rad = new Float32Array(n);
   for (let q = 0; q < n; q++) {
     const j = q * 4;
     const lum = (cells[j] * 0.299 + cells[j + 1] * 0.587 + cells[j + 2] * 0.114) / 255;
-    rad[q] = Math.min(maxR, cell * 0.5 * (0.58 + 0.44 * (1 - lum))); // darker = bigger dot
+    rad[q] = Math.min(maxR, cell * 0.5 * (0.8 + 0.22 * (1 - lum))); // darker = bigger dot, nearly touching
   }
   const under = 1 - smooth(2, 4.5, cell);
   const f = buf.full;
@@ -477,11 +477,11 @@ function drawBand(c, item) {
       const fg = mix(grey, mix(G, 255, lighten), sat);
       const fb = mix(grey, mix(B, 255, lighten), sat);
       // on the grid; darker colours make slightly bigger dots
-      const d = P * 0.9 * (1.06 - 0.12 * lum);
+      const d = P * (1.04 - 0.08 * lum);
 
       c.fillStyle = `rgb(${fr | 0},${fg | 0},${fb | 0})`;
       c.beginPath();
-      c.arc(X + (col + 0.5) * P, row.top + row.h / 2, Math.min(d, Math.min(P, row.h) * 0.94) / 2, 0, Math.PI * 2);
+      c.arc(X + (col + 0.5) * P, row.top + row.h / 2, Math.min(d, Math.min(P, row.h) * 0.98) / 2, 0, Math.PI * 2);
       c.fill();
     }
   });
