@@ -54,7 +54,7 @@ def main():
     assets = (f'window.ASSET_DATA = {{ ruler: "{data_url(os.path.join(HERE, "assets", "ruler.png"), "image/png")}", '
               f'logo: "{data_url(os.path.join(HERE, "assets", "logo.svg"), "image/svg+xml")}" }};')
 
-    js = data_js + '\n' + read(HERE, 'descriptions.js') + '\n' + read(HERE, 'app.js')
+    js = data_js + '\n' + read(HERE, 'descriptions.js') + '\n' + read(HERE, 'pinch.js') + '\n' + read(HERE, 'app.js')
     scripts = re.search(r'<script src="../scale/data.js"></script>.*?<script src="app.js"></script>', html, re.S).group(0)
     html = html.replace(scripts, '<script>window.IMAGE_DATA = {\n' + entries + '\n};\n' + assets
                         + '</script>\n<script>\n' + js + '</script>')

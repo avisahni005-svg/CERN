@@ -6,7 +6,8 @@
 // Views:  index.html          both screens, stacked
 //         index.html#screen   only the screen (e.g. on a portrait monitor)
 //         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
-// Keys:   ← → (or ↑ ↓) step · P save a print · F fullscreen
+// Keys:   ← → (or ↑ ↓) step · P save a print · F fullscreen · H hand control on/off
+// Hands:  pinch thumb and index finger to grab the knob, move the hand to drag it, open to let go (pinch.js)
 // Text rolls over ticker-tape style when the object changes; it never runs past a red dot (titles shrink to fit).
 
 const W = 1120, H = 1680;
@@ -65,6 +66,7 @@ const App = {
   tTarget: 14,  // platelet, as in the design
   tShown: 14,
   dragging: false,
+  pinching: false, // the knob is held by a pinch (pinch.js)
   dirty: true,
   k: 1,         // screen canvas pixels per Figma pixel
   pixelsOk: true,
@@ -607,7 +609,7 @@ let grab = 0; // where on the knob it was picked up, so it doesn't jump under th
   });
 });
 slider.addEventListener('pointermove', (e) => { if (App.dragging) setTarget(tFromX(svgX(e) - grab)); });
-const release = () => { if (!App.dragging) return; App.dragging = false; setTarget(Math.round(App.tTarget)); };
+const release = () => { if (!App.dragging || App.pinching) return; App.dragging = false; setTarget(Math.round(App.tTarget)); };
 slider.addEventListener('pointerup', release);
 slider.addEventListener('pointercancel', release);
 document.getElementById('save-hit').addEventListener('click', savePrint);
@@ -626,6 +628,7 @@ window.addEventListener('keydown', (e) => {
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   if (step) { e.preventDefault(); setTarget(Math.round(App.tTarget) + step); }
   else if (e.key === 'p' || e.key === 'P') savePrint();
+  else if ((e.key === 'h' || e.key === 'H') && typeof Pinch !== 'undefined') Pinch.toggle();
   else if (e.key === 'f' || e.key === 'F') {
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen?.().catch(() => {});
@@ -674,16 +677,20 @@ window.addEventListener('hashchange', layout);
 
 let last = performance.now();
 let lastShown = -1;
+let lastPinching = false;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  if (typeof Pinch !== 'undefined') Pinch.update(now);
   const rate = App.dragging ? 16 : 6;
   const d = App.tTarget - App.tShown;
   App.tShown = Math.abs(d) < 0.0008 ? App.tTarget : App.tShown + d * (1 - Math.exp(-dt * rate));
 
   const rolling = App.tapes && !(tapeDone(App.tapes.title, now) && tapeDone(App.tapes.desc, now));
-  if (App.tShown !== lastShown || App.dirty || rolling) {
+  if (App.tShown !== lastShown || App.dirty || rolling || App.pinching !== lastPinching) {
+    lastPinching = App.pinching;
     knob.setAttribute('cx', knobX(App.dragging ? App.tTarget : App.tShown).toFixed(2));
+    knob.setAttribute('r', App.pinching ? 20 : 16.5); // a little bigger while a pinch holds it
     if (App.view !== 'slider') drawScreen();
     lastShown = App.tShown;
     App.dirty = false;
@@ -707,6 +714,8 @@ async function init() {
   loadItems();
   layout();
   requestAnimationFrame(frame);
+  // hand control runs in the window that shows the screen (a #slider-only window follows it)
+  if (App.view !== 'slider' && typeof Pinch !== 'undefined') Pinch.start();
 }
 
 init();
