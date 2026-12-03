@@ -23,7 +23,7 @@ Windows of the same page on one computer stay in sync, so `#screen` and `#slider
 - `app.js`: drawing, transitions, slider, print. All positions are the Figma ones.
 - `pinch.js`: camera hand tracking for the pinch-and-drag control.
 - `descriptions.js`: the red text for each object. The platelet text is from the design; the others are new, so please check them.
-- `assets/ruler.png` is the ruler from the design with the baked-in marker removed; the red line is drawn live. `assets/logo.svg` is the logo from the Print frame.
+- The screen's ruler is drawn in code (`drawTimeline` in `app.js`): axis, a tick per power of ten, labelled ticks every five with the numbers reading horizontally, and a small tick at each object. `assets/ruler.png` (the design's ruler with its baked-in marker removed) is still used for the upright ruler on prints. The red marker is drawn live on both. `assets/logo.svg` is the logo from the Print frame.
 - The photos and object list are shared with `../scale/` (`images/`, `data.js`). The font is `../scale/fonts/AkkuratMonoLL-Regular.otf`, which is not in the repo (IBM Plex Mono otherwise).
 
 ## Running

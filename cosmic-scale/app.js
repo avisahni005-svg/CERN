@@ -39,8 +39,8 @@ const LAYOUT = {
     img: [66, 136, 1540, 819], title: [92, 966], desc: [1044, 974], descW: 526,
     titleBox: { w: 870, h: SH - 966 - 20 },                   // left of the red text's dot, above the bottom edge
     dots: [[66, 978], [1010, 978], [1595, 978]],
-    // the ruler is the portrait one turned a quarter turn: 10^-5 on the left, 10^30 on the right
-    ruler: [0, 1, -1, 0, 66 + 1544, 30],
+    // the size ruler across the top, drawn (see drawTimeline): 10^-9 nm at the left end, 10^33 at the right
+    timeline: { x0: 66, x1: 1610, y: 71.7, xAt: (L) => 212.99 + 36.655 * (L + 5), line: [60, 94] },
   },
   print: {
     img: [160, 422, 870, 685], title: [186, 1119], desc: [474, 1126], descW: 520,
@@ -310,6 +310,49 @@ function drawRuler(c, L, m) {
   c.restore();
 }
 
+// The screen's ruler, drawn rather than an image: a thin axis, a tick at every power of ten, a longer one
+// with its label every five, and a tiny tick at each of the 55 objects. Greys as in the design.
+const TL = {
+  axis: 'rgb(188,188,184)', decade: 'rgb(200,200,193)', major: 'rgb(192,192,186)', label: 'rgb(140,141,139)',
+  labelPx: 13, supPx: 8, labelBase: 60,
+};
+function drawTimeline(c, L, T) {
+  const y = T.y;
+  c.fillStyle = TL.axis;
+  c.fillRect(T.x0, y - 0.97, T.x1 - T.x0, 1.94);                     // axis
+  for (let n = -9; n <= 33; n++) {
+    const x = T.xAt(n);
+    if (x < T.x0 || x > T.x1) continue;
+    const major = n % 5 === 0;
+    c.fillStyle = major ? TL.major : TL.decade;
+    c.fillRect(x - 0.48, y + 1, 0.97, major ? 13.6 : 5.8);           // ticks hang below the axis
+  }
+  c.fillStyle = TL.axis;
+  ITEMS.forEach((it) => c.fillRect(T.xAt(it.log) - 0.48, y - 2.9, 0.97, 5.8)); // the objects, across the axis
+
+  // labels: "10" with a raised exponent, read left to right, centred over their tick
+  c.fillStyle = TL.label;
+  c.textBaseline = 'alphabetic';
+  c.textAlign = 'left';
+  for (let n = -5; n <= 30; n += 5) {
+    const e = String(n).replace('-', '−');
+    c.font = font(TL.labelPx);
+    const wBase = c.measureText('10').width;
+    c.font = font(TL.supPx);
+    const wSup = c.measureText(e).width;
+    const x = T.xAt(n) - (wBase + 1 + wSup) / 2;
+    c.font = font(TL.labelPx);
+    c.fillText('10', x, TL.labelBase);
+    c.font = font(TL.supPx);
+    c.fillText(e, x + wBase + 1, TL.labelBase - TL.labelPx * 0.42);
+  }
+
+  // the red marker
+  const x = clamp(T.xAt(L), T.x0, T.x1);
+  c.fillStyle = RED;
+  c.fillRect(x - 1, T.line[0], 2, T.line[1] - T.line[0]);
+}
+
 /* ---------- screen: halftone merge between two objects ---------- */
 
 const mk = () => { const c = document.createElement('canvas'); return { c, x: c.getContext('2d', { willReadFrequently: true }) }; };
@@ -432,7 +475,7 @@ function drawScreen() {
   const now = performance.now();
   drawTape(ctx, App.tapes.title, now, `rgba(0,0,0,${TITLE.alpha})`);
   drawTape(ctx, App.tapes.desc, now, RED);
-  drawRuler(ctx, mix(A.log, B.log, p), L.ruler);
+  drawTimeline(ctx, mix(A.log, B.log, p), L.timeline);
 }
 
 /* ---------- print ---------- */
