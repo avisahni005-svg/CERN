@@ -1,0 +1,36 @@
+# Cosmic Scale: screen + slider
+
+The Figma "Cosmic Scale" design as a working piece: a **Screen** (1120 × 1680) and a **Slider** (1120 × 213).
+
+- **Slider knob**: drag it (or click the track) to scroll through the 55 objects, Higgs boson on the left to the Coma cluster on the right. Between two objects, the next image grows out of the centre of the current one in halftone dots, and the red line on the ruler follows the size. On release it settles on the nearest object.
+- **Red dot on the right**: saves a print of the object on screen as a PNG (2240 × 3360), laid out like the Figma "Print" frame. A band of dots sits over the top of the photo: grey at the top, taking on the photo's colours, then thinning out into the image.
+- Keys: `←` `→` step, `P` save a print, `F` fullscreen. The mouse wheel over the screen scrolls too.
+
+## Views
+
+| URL | Shows |
+| --- | --- |
+| `index.html` | both, the slider under the screen |
+| `index.html#screen` | the screen only (e.g. on a portrait monitor) |
+| `index.html#slider` | the slider only (e.g. on a touch screen) |
+
+Windows of the same page on one computer stay in sync, so `#screen` and `#slider` can run on two displays.
+
+## Files
+
+- `app.js`: drawing, transitions, slider, print. All positions are the Figma ones.
+- `descriptions.js`: the red text for each object. The platelet text is from the design; the others are new, so please check them.
+- `assets/ruler.png` is the ruler from the design with the baked-in marker removed; the red line is drawn live. `assets/logo.svg` is the logo from the Print frame.
+- The photos and object list are shared with `../scale/` (`images/`, `data.js`). The font is `../scale/fonts/AkkuratMonoLL-Regular.otf`, which is not in the repo (IBM Plex Mono otherwise).
+
+## Running
+
+Serve the repo folder (for example with `python3 -m http.server`) and open `/cosmic-scale/`. Opened straight from disk, the transitions fall back to a crossfade and prints can't be saved, because the browser won't let the page read the photos' pixels.
+
+Or build one self-contained file that works from disk, with the photos, logo, ruler and font inside:
+
+```bash
+python3 cosmic-scale/build.py
+```
+
+This writes `cosmic-scale-screen.html`. It contains the licensed font, so it is gitignored: share it, don't commit it.

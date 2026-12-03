@@ -1,0 +1,48 @@
+/* The licensed font is not in the repo: put AkkuratMonoLL-Regular.otf in scale/fonts/ (IBM Plex Mono otherwise) */
+@font-face {
+  font-family: "Akkurat Mono";
+  src: url("../scale/fonts/AkkuratMonoLL-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-display: block;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #161616;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* #screen or #slider on its own (one per display): cream fills the rest of the window */
+body.solo { background: #faf9ed; }
+
+#screen, #slider {
+  position: absolute;
+  display: block;
+  touch-action: none;
+  user-select: none;
+}
+
+#track, #knob { cursor: pointer; }
+#save, #save-hit { cursor: pointer; }
+#save { transition: opacity 0.15s; }
+#save.busy { opacity: 0.35; }
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 10px;
+  font: 12px/1.2 "Akkurat Mono", "IBM Plex Mono", ui-monospace, monospace;
+  letter-spacing: 0.04em;
+  color: #ff0000;
+  background: #faf9ed;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#toast.on { opacity: 1; }

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cosmic Scale</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Screen: 1120 × 1680, drawn on the canvas in Figma coordinates -->
+<canvas id="screen" aria-label="Cosmic scale screen"></canvas>
+
+<!-- Slider: 1120 × 213, straight from the Figma frame. Knob = scroll, dot on the right = save a print -->
+<svg id="slider" viewBox="0 0 1120 213" aria-label="Scale slider">
+  <rect width="1120" height="213" fill="#FAF9ED"/>
+  <rect x="90" y="90" width="874" height="33" rx="16.5" fill="#000" fill-opacity="0.2"/>
+  <rect id="track" x="70" y="56" width="914" height="101" fill="transparent"/>
+  <circle id="knob" cx="947.5" cy="106.5" r="16.5" fill="#FF0000"/>
+  <circle id="save" cx="1013.5" cy="106.5" r="16.5" fill="#FF0000"><title>Save a print</title></circle>
+  <circle id="save-hit" cx="1013.5" cy="106.5" r="30" fill="transparent"><title>Save a print</title></circle>
+</svg>
+
+<p id="toast"></p>
+
+<script src="../scale/data.js"></script>
+<script src="descriptions.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
