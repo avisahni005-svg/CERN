@@ -13,12 +13,14 @@
 //         index.html#screen   only the screen (e.g. on a monitor)
 //         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
 //         index.html?panel    the control panel (panel.js), to install as an app on the laptop: links and QR
-//                             codes that open the screen and the slider on any device, over the internet
-//                             (see Link below), and postcards saved on the laptop
+//                             codes that open the screen, the slider and the plot screen on any device, over
+//                             the internet (see Link below); it keeps the postcards and saves them on the laptop
+//         index.html#plot     the plot screen (plot.js): every postcard uploaded, moved by hand (camera)
+// Postcard: P → it comes up on the screen to be signed and uploaded (flow.js, Figma 2.2, 2.3)
 //         QR code             without the panel, on the screen: it opens the slider on a phone
 //         node server.js      or: serves it on the network, so the screen and the slider can be on different devices
 //                             (e.g. the screen on an iPad, the slider on a laptop): they follow each other through it
-// Keys:   ← → step · + add · − remove the biggest · P save a 4 × 6 in postcard · R back to the start · F fullscreen
+// Keys:   ← → step · + add · − remove the biggest · P postcard · R back to the start · F fullscreen · Esc close the postcard
 //         Q shows the QR code for the slider
 // Tap:    a small picture on the screen to make it the big one
 
@@ -621,9 +623,18 @@ function update(now, dt) {
 function drawScreen(c, k, now) {
   c.setTransform(k, 0, 0, k, 0, 0);
   c.fillStyle = `rgb(${BG})`;
-  c.fillRect(0, 0, SW, SH);
+  c.fillRect(-2, -2, SW + 4, SH + 4); // past the edges: no half-covered pixels there
+  if (App.phase === 'card') {
+    // the postcard (Figma 2.2, 2.3): the screen stays underneath while the cream comes in
+    if (Flow.showsMain(now)) drawMain(c, k, now);
+    Flow.draw(c, now);
+    return;
+  }
   if (App.phase !== 'main') { drawStart(c, now); return; }
+  drawMain(c, k, now);
+}
 
+function drawMain(c, k, now) {
   const hero = App.hero;
   const since = (now - App.mainT0) / 1000;
   const t = clamp(App.tShown, 0, N - 1);
@@ -716,6 +727,8 @@ function buildIntro(now) {
 }
 
 function enterIntro(now) {
+  if (window.Flow) Flow.reset();
+  closeCard();
   App.phase = 'intro';
   App.introT0 = now;
   App.intro = buildIntro(now);
@@ -830,7 +843,7 @@ function setPinned(list) {
 }
 
 function updateButtons() {
-  const main = App.phase === 'main';
+  const main = App.phase === 'main' && !App.flowOn;
   const item = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
   btn.add.classList.toggle('off', !main || App.pinned.length >= MAX_ITEMS || App.pinned.includes(item.slug));
   btn.remove.classList.toggle('off', !main || !App.pinned.length);
@@ -964,11 +977,33 @@ function pngWithDpi(buf, dpi) {
   return new Blob([out], { type: 'image/png' });
 }
 
+// P (the slider's button, or the key): the postcard comes up on the screen to be signed and uploaded
+// (Figma 2.2, 2.3); it is saved on the laptop once uploaded
+const hasScreen = () => App.view === 'screen' || App.view === 'both';
+function printCard() {
+  if (App.phase !== 'main' || App.flowOn) return;
+  const p = { t: Math.round(App.tTarget), pinned: App.pinned.slice() };
+  send({ card: p });
+  openCard(p);
+}
+function openCard(p) {
+  App.flowOn = true;
+  if (hasScreen() && App.phase === 'main') Flow.begin(p);
+  // a slider with no screen to finish the postcard on doesn't wait forever
+  clearTimeout(App.flowTimer);
+  if (!hasScreen()) App.flowTimer = setTimeout(() => { App.flowOn = false; updateButtons(); }, 150000);
+  updateButtons();
+}
+function closeCard() {
+  App.flowOn = false;
+  clearTimeout(App.flowTimer);
+  updateButtons();
+}
+
+// a postcard saved straight away, on this device (no screen to sign it on)
 let saving = false;
 function savePostcard() {
   if (saving || App.phase !== 'main') return;
-  // joined to the control panel: the panel makes the postcard and saves it on its computer
-  if (Link.toPanel({ print: { t: Math.round(App.tTarget), pinned: App.pinned } })) { toast('SENDING THE POSTCARD TO THE LAPTOP…'); return; }
   saving = true;
   btn.print.classList.add('off');
   makePostcard(cardItems())
@@ -1022,6 +1057,7 @@ async function useFont(buf) {
   if (App.phase === 'intro' && App.intro) App.intro = buildIntro(App.introT0);
   App.layoutKey = null;
   App.hero.textKey = null;
+  if (window.Plot) Plot.refresh();
   return true;
 }
 
@@ -1107,7 +1143,7 @@ const Link = (() => {
   // locks stops, and soon counts as gone)
   const conns = new Set(), seen = new Map(), roles = new Map();
   const ALIVE = 8000;
-  let peer = null, host = null, tries = 0, hub = null, online = false;
+  let peer = null, host = null, tries = 0, hub = null, online = false, greeted = false;
   let fontData = null;                    // the hub: a font (base64) to hand to each screen
   const fontIn = { parts: [], n: 0 };     // a screen: the font coming in, in pieces
   const ready = () => typeof peerjs !== 'undefined';
@@ -1134,9 +1170,11 @@ const Link = (() => {
         if (m.bye) { gone(); c.close(); return; }
         if (m.ping) return;
         if (m.hello) {
-          roles.set(c, m.hello === 'screen' ? 'screen' : 'slider');
-          if (m.hello === 'screen') sendFont(c);
-          if (!panel) toast(m.hello === 'screen' ? 'A SCREEN JOINED' : 'A SLIDER JOINED');
+          const role = ['screen', 'plot'].includes(m.hello) ? m.hello : 'slider';
+          roles.set(c, role);
+          if (role !== 'slider') sendFont(c);
+          if (role === 'plot' && window.Panel) Panel.sendArchive((x) => { if (c.open) c.send(x); });
+          if (!panel) toast(role === 'screen' ? 'A SCREEN JOINED' : role === 'plot' ? 'A PLOT SCREEN JOINED' : 'A SLIDER JOINED');
           return;
         }
         if (m.print) {
@@ -1176,11 +1214,22 @@ const Link = (() => {
     const connect = () => {
       if (peer.destroyed || peer.disconnected) return;
       host = peer.connect(ID(room), { serialization: 'json', reliable: true });
-      host.on('open', () => { host.send({ hello: App.view }); toast('CONNECTED'); });
+      host.on('open', () => {
+        host.send({ hello: App.view });
+        // a screen that (re)loads starts everything from the start
+        if (App.view === 'screen' && !greeted) host.send({ phase: 'intro' });
+        greeted = true;
+        toast('CONNECTED');
+      });
       host.on('data', (m) => {
         if (!m || typeof m !== 'object') return;
-        if (m.hub) hub = m.hub;
+        if (m.hub) {
+          hub = m.hub;
+          // what the others were doing: a screen keeps to its start screen, with nothing added
+          if (App.view === 'screen' || App.view === 'plot') m = { t: m.t };
+        }
         if (m.font) { takeFont(m.font); return; }
+        if (m.archive) { if (window.Plot) Plot.takeArchive(m.archive); return; }
         if ('saved' in m) { toast(m.saved ? 'POSTCARD SAVED ON THE LAPTOP' : 'COULD NOT SAVE THE POSTCARD'); return; }
         receive(m);
       });
@@ -1214,6 +1263,7 @@ const Link = (() => {
     get sliders() { return count('slider'); },
     get online() { return online && !!peer && !peer.disconnected; },
     get connected() { return !!(host && host.open); },
+    get toLaptop() { return guest && hub === 'panel' && !!(host && host.open); },
     // a guest whose hub is the panel: hand it this (a postcard to make), and say whether it went
     toPanel(msg) {
       if (!guest || hub !== 'panel' || !host || !host.open) return false;
@@ -1277,8 +1327,16 @@ function receive(msg) {
     App.remoteDrag = !!msg.drag;
     updateButtons();
   }
-  if (msg.phase === 'main' && App.phase === 'intro') leaveIntro(now);
+  // the screen leaves the start only when it is touched itself
+  if (msg.phase === 'main' && App.phase === 'intro' && !hasScreen()) leaveIntro(now);
   if (msg.phase === 'intro') enterIntro(now);
+  if (msg.card && typeof msg.card === 'object') openCard(msg.card);
+  if (msg.cardDone) closeCard();
+  if (msg.upload && typeof msg.upload === 'object') {
+    if (window.Panel) Panel.upload(msg.upload);
+    if (window.Plot) Plot.add(msg.upload, true);
+  }
+  if (typeof msg.remove === 'string' && window.Plot) Plot.remove(msg.remove);
   if (typeof msg.pick === 'string') pickUp(msg.pick, now);
   if (Array.isArray(msg.pinned)) setPinned(msg.pinned);
 }
@@ -1309,7 +1367,7 @@ let grab = 0; // where on the knob it was picked up, so it doesn't jump under th
 ['track', 'knob'].forEach((id) => {
   document.getElementById(id).addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    if (App.phase === 'intro') { start(); return; }
+    if (App.phase !== 'main') return; // the start screen waits for a touch on the screen
     const x = svgX(e);
     grab = id === 'knob' ? x - knobX(App.tShown) : 0;
     App.dragging = true;
@@ -1321,14 +1379,14 @@ slider.addEventListener('pointermove', (e) => { if (App.dragging) setTarget(tFro
 const release = () => { if (!App.dragging) return; App.dragging = false; setTarget(Math.round(App.tTarget)); };
 slider.addEventListener('pointerup', release);
 slider.addEventListener('pointercancel', release);
-slider.addEventListener('pointerdown', (e) => { if (App.phase === 'intro') { e.preventDefault(); start(); } });
+slider.addEventListener('pointerdown', (e) => { if (App.phase === 'intro') e.preventDefault(); });
 
-[['add', addCurrent], ['remove', removeBiggest], ['print', savePostcard]].forEach(([id, fn]) => {
+[['add', addCurrent], ['remove', removeBiggest], ['print', printCard]].forEach(([id, fn]) => {
   const el = btn[id];
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (App.phase === 'intro') { start(); return; }
+    if (App.phase !== 'main') return;
     el.classList.add('press');
     fn();
   });
@@ -1352,7 +1410,8 @@ function tileAt(x, y) {
   return null;
 }
 canvas.addEventListener('pointerdown', (e) => {
-  if (App.phase === 'intro') { start(); return; }
+  if (App.phase === 'intro') { goFullscreen(); start(); return; }
+  if (App.phase === 'card') { Flow.tap(...screenPoint(e)); return; }
   if (App.phase !== 'main') return;
   const slug = tileAt(...screenPoint(e));
   if (slug) { pickUp(slug); send({ pick: slug, pinned: App.pinned, t: App.tTarget }); }
@@ -1360,6 +1419,15 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   canvas.style.cursor = App.phase === 'main' && tileAt(...screenPoint(e)) ? 'pointer' : '';
 });
+
+// the screen fills the display (browsers allow it only from a touch or a click)
+function goFullscreen() {
+  if (App.view !== 'screen') return;
+  const el = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  const go = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (go) try { const r = go.call(el); if (r && r.catch) r.catch(() => {}); } catch (e) { /* not allowed here */ }
+}
 
 // the screen scrolls too
 let wheelTimer = 0;
@@ -1372,13 +1440,15 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || App.view === 'panel') return;
-  if (App.phase === 'intro' && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); start(); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey || App.view === 'panel' || App.view === 'plot') return;
+  if (e.target && e.target.closest && e.target.closest('input, textarea')) return; // typing a name or message
+  if (App.phase === 'card') { if (e.key === 'Escape') Flow.close(); return; }
+  if (App.phase === 'intro' && hasScreen() && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); goFullscreen(); start(); return; }
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   if (step) { e.preventDefault(); if (App.phase === 'main') setTarget(Math.round(App.tTarget) + step); }
   else if (e.key === '+' || e.key === '=') addCurrent();
   else if (e.key === '-' || e.key === '_') removeBiggest();
-  else if (e.key === 'p' || e.key === 'P') savePostcard();
+  else if (e.key === 'p' || e.key === 'P') printCard();
   else if (e.key === 'r' || e.key === 'R') restart();
   else if (e.key === 'q' || e.key === 'Q') App.showQR = !App.showQR;
   else if (e.key === 'f' || e.key === 'F') {
@@ -1393,9 +1463,14 @@ const GAP = 40; // between the two when both are on one page (Figma units)
 
 function layout() {
   const v = (location.hash || '').replace('#', '');
-  App.view = Link.panel ? 'panel' : v === 'screen' || v === 'slider' ? v : Link.guest ? 'slider' : 'both';
+  App.view = Link.panel ? 'panel' : ['screen', 'slider', 'plot'].includes(v) ? v : Link.guest ? 'slider' : 'both';
   document.body.classList.toggle('panel', App.view === 'panel');
-  if (App.view === 'panel') { canvas.style.display = slider.style.display = 'none'; return; }
+  document.body.classList.toggle('plot', App.view === 'plot');
+  if (App.view === 'panel' || App.view === 'plot') {
+    canvas.style.display = slider.style.display = 'none';
+    if (App.view === 'plot' && window.Plot) Plot.layout();
+    return;
+  }
   if (App.view !== 'slider' && !App.loadingAll) { App.loadingAll = true; loadItems(); }
   document.body.classList.toggle('solo-screen', App.view === 'screen');
   document.body.classList.toggle('solo-slider', App.view === 'slider');
@@ -1435,6 +1510,7 @@ function layout() {
   App.k = Math.min(2, s * dpr);
   const cw = Math.round(SW * App.k), ch = Math.round(SH * App.k);
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+  if (window.Flow) Flow.place();
 }
 window.addEventListener('resize', layout);
 window.addEventListener('hashchange', layout);
@@ -1448,6 +1524,11 @@ function frame(now) {
   update(now, dt);
   knob.setAttribute('cx', knobX(App.dragging ? App.tTarget : App.tShown).toFixed(2));
   if (App.view === 'screen' || App.view === 'both') drawScreen(ctx, App.k, now);
+  // the page around the screen takes the frame's colour, so the screen looks full-bleed
+  if (App.view === 'screen') {
+    const bg = App.phase === 'card' ? Flow.bg(now) : '#000';
+    if (bg !== App.pageBg) { document.body.style.background = App.pageBg = bg; }
+  }
   requestAnimationFrame(frame);
 }
 
@@ -1463,6 +1544,7 @@ async function init() {
   App.ready = true;
   App.inbox.splice(0).forEach(receive);
   if (window.Panel) Panel.init();
+  if (window.Plot) Plot.init();
   Link.start();
   requestAnimationFrame(frame);
 }

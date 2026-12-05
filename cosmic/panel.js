@@ -1,7 +1,8 @@
 // Cosmic Scale control panel: index.html?panel, installed as an app on the laptop.
-// It is the hub the screen and the sliders join (see Link in app.js): it shows a link and a QR code for
-// each, makes the postcards asked for on any of them and saves them on this computer (in a folder picked
-// here where the browser allows it, else in Downloads), and keeps a font file to use and hand to the screens.
+// It is the hub the screen, the sliders and the plot screen join (see Link in app.js): it shows a link and
+// a QR code for each. It keeps every postcard uploaded on the screen (the archive the plot screen shows),
+// saves each one as a PNG on this computer (in a folder picked here where the browser allows it, else in
+// Downloads), and keeps a font file to use and hand to the screens.
 
 'use strict';
 
@@ -108,7 +109,7 @@ window.Panel = (() => {
     showFolder();
   }
 
-  async function saveFile(blob, name) {
+  async function saveFile(blob, name, rec) {
     let where = 'Downloads';
     if (dir && await allowed(false)) {
       try {
@@ -121,33 +122,110 @@ window.Panel = (() => {
     } else {
       download(blob, name);
     }
-    addRecent(blob, name, where);
+    addRecent(rec || null, where, blob);
     return name;
   }
 
-  function addRecent(blob, name, where) {
-    const url = URL.createObjectURL(blob);
+  // the latest postcards: a picture, when and who, and (for uploaded ones) a way to take one off the plot
+  function addRecent(rec, where, blob) {
     const li = document.createElement('li');
-    const a = document.createElement('a');
-    a.href = url;
-    a.target = '_blank';
-    const img = document.createElement('img');
-    img.src = url;
-    img.alt = name;
+    if (rec) li.dataset.id = rec.id;
+    let pic;
+    if (blob) {
+      pic = document.createElement('a');
+      pic.href = URL.createObjectURL(blob);
+      pic.target = '_blank';
+      const img = document.createElement('img');
+      img.src = pic.href;
+      img.alt = 'Postcard';
+      pic.append(img);
+    } else {
+      pic = thumb(rec);
+    }
     const label = document.createElement('span');
-    label.textContent = `${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · ${where.toUpperCase()}`;
-    a.append(img, label);
-    li.append(a);
+    const when = new Date(rec ? rec.time : Date.now()).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    label.textContent = [when, rec ? rec.name || 'ANONYMOUS' : null, where ? where.toUpperCase() : null].filter(Boolean).join(' · ');
+    li.append(pic, label);
+    if (rec) {
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.textContent = 'REMOVE';
+      rm.addEventListener('click', () => removeCard(rec));
+      li.append(rm);
+    }
     const list = $('p-recent');
     list.prepend(li);
-    while (list.children.length > 8) {
-      URL.revokeObjectURL(list.lastChild.querySelector('a').href);
+    while (list.children.length > 12) {
+      const a = list.lastChild.querySelector('a');
+      if (a) URL.revokeObjectURL(a.href);
       list.lastChild.remove();
     }
   }
 
+  function thumb(rec) {
+    const cv = document.createElement('canvas');
+    const r = 0.26;
+    cv.width = Math.round(CARD.w * r);
+    cv.height = Math.round(CARD.h * r);
+    const items = cardItems(rec.t, rec.pinned);
+    Promise.all(items.map(loadItem)).then(() => {
+      const c = cv.getContext('2d');
+      c.setTransform(r, 0, 0, r, 0, 0);
+      drawCard(c, items);
+    });
+    return cv;
+  }
+
+  /* ---------- the archive: every postcard uploaded, for the plot screen ---------- */
+
+  let archive = [];
+  const archiveReady = store.get('archive').then((a) => { if (Array.isArray(a)) archive = a; });
+  const keep = () => {
+    store.set('archive', archive);
+    // and a copy next to the PNGs, when there is a folder
+    if (dir) allowed(false).then(async (ok) => {
+      if (!ok) return;
+      try {
+        const fh = await dir.getFileHandle('cosmic-scale-postcards.json', { create: true });
+        const w = await fh.createWritable();
+        await w.write(JSON.stringify(archive, null, 1));
+        await w.close();
+      } catch (e) { /* not this time */ }
+    });
+  };
+
+  // uploaded on the screen: keep it, save its PNG here (the plot screens get it from Link)
+  async function upload(rec) {
+    await archiveReady;
+    if (!rec || typeof rec.id !== 'string' || archive.some((r) => r.id === rec.id)) return;
+    rec = {
+      id: rec.id, t: +rec.t || 0, pinned: Array.isArray(rec.pinned) ? rec.pinned.filter((x) => typeof x === 'string') : [],
+      name: String(rec.name || '').slice(0, 40), message: String(rec.message || '').slice(0, 240), time: +rec.time || Date.now(),
+    };
+    archive.push(rec);
+    keep();
+    queue = queue.then(() => makePostcard(cardItems(rec.t, rec.pinned)))
+      .then(({ blob, name }) => saveFile(blob, name.replace('.png', `-${(rec.name || 'anonymous').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'anonymous'}.png`), rec))
+      .then(() => toast('POSTCARD UPLOADED AND SAVED'))
+      .catch(() => toast('COULD NOT SAVE THE POSTCARD'));
+  }
+
+  async function sendArchive(post) {
+    await archiveReady;
+    const n = Math.ceil(archive.length / 40);
+    for (let i = 0; i < n; i++) post({ archive: { i, n, list: archive.slice(i * 40, (i + 1) * 40) } });
+  }
+
+  function removeCard(rec) {
+    if (!confirm(`Take the postcard from ${rec.name || 'ANONYMOUS'} off the plot screen? (The PNG stays.)`)) return;
+    archive = archive.filter((r) => r.id !== rec.id);
+    keep();
+    send({ remove: rec.id });
+    const li = document.querySelector(`#p-recent li[data-id="${rec.id}"]`);
+    if (li) li.remove();
+  }
+
   // asked for by a slider or a screen (or here): the name of the file saved, or null
-  let queue = Promise.resolve();
   function print(p) {
     const job = queue.then(() => makePostcard(cardItems(p && typeof p.t === 'number' ? p.t : App.tTarget, p && Array.isArray(p.pinned) ? p.pinned : App.pinned)))
       .then(({ blob, name }) => saveFile(blob, name))
@@ -156,6 +234,8 @@ window.Panel = (() => {
     queue = job;
     return job;
   }
+
+  let queue = Promise.resolve();
 
   /* ---------- the font ---------- */
 
@@ -205,9 +285,11 @@ window.Panel = (() => {
       el.classList.toggle('on', n > 0);
     });
     const item = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
-    $('p-now').textContent = App.phase === 'main'
-      ? `${item.name} · ${size(item.size)}${App.pinned.length ? ` · ${App.pinned.length} ADDED` : ''}`
-      : 'THE START SCREEN';
+    $('p-now').textContent = App.flowOn ? 'SOMEONE IS SIGNING A POSTCARD ON THE SCREEN'
+      : App.phase === 'main'
+        ? `${item.name} · ${size(item.size)}${App.pinned.length ? ` · ${App.pinned.length} ADDED` : ''}`
+        : 'THE START SCREEN';
+    $('p-archive').textContent = `${archive.length} on the plot screen so far.`;
   }
 
   // the buttons work from the start (init runs once the page has its fonts)
@@ -232,7 +314,9 @@ window.Panel = (() => {
     showFolder();
     const font = await store.get('font');
     if (font && font.buf) takeFont(font.buf, font.name, false);
+    await archiveReady;
+    archive.slice(-12).forEach((rec) => addRecent(rec, null));
   }
 
-  return { init, print };
+  return { init, print, upload, sendArchive };
 })();
