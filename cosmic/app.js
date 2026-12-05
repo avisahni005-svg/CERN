@@ -1533,6 +1533,8 @@ function frame(now) {
 }
 
 async function init() {
+  // the scripts after this one (the postcard, the plot screen, the panel) must have run first
+  if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r, { once: true }));
   // the design is set in Akkurat Mono: wait for it (or the fallback) so text metrics are right
   await Promise.race([
     Promise.all([document.fonts.load(font(93)), document.fonts.load(font(19))]),
