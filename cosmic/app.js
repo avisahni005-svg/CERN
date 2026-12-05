@@ -12,6 +12,8 @@
 // Views:  index.html          both, stacked
 //         index.html#screen   only the screen (e.g. on a monitor)
 //         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
+//         node server.js      serves it on the network, so the screen and the slider can be on different devices
+//                             (e.g. the screen on an iPad, the slider on a laptop): they follow each other through it
 // Keys:   ← → step · + add · − remove the biggest · P save a 4 × 6 in postcard · R back to the start · F fullscreen
 // Tap:    a small picture on the screen to make it the big one
 
@@ -89,6 +91,9 @@ const App = {
   tTarget: 14,     // platelet, as in the design
   tShown: 14,
   dragging: false,
+  ready: false,
+  inbox: [],
+  remoteDrag: false, // the knob is being dragged in another window or on another device
   pinned: [],      // slugs of the added objects, smallest first
   layoutKey: null,
   hero: { from: FULL.img, to: FULL.img, cur: FULL.img, t0: 0, layout: null, textKey: null, title: null, desc: null, dots: [] },
@@ -570,7 +575,7 @@ function relayout(now) {
 function heroItemIndex() { return clamp(Math.round(App.tShown), 0, N - 1); }
 
 function update(now, dt) {
-  const rate = App.dragging ? 16 : 6;
+  const rate = App.dragging || App.remoteDrag ? 16 : 6; // follows a finger closely, settles gently
   const d = App.tTarget - App.tShown;
   App.tShown = Math.abs(d) < 0.0008 ? App.tTarget : App.tShown + d * (1 - Math.exp(-dt * rate));
 
@@ -887,7 +892,7 @@ function posterCard(c, items) {
   rows.forEach((r) => {
     const h = r.w / a;
     r.items.forEach((item, j) => {
-      const x = X + j * (r.w + P.colGap);
+      const x = X + (r.k - r.items.length + j) * (r.w + P.colGap); // a short row sits on the right
       drawItemImage(c, item, x, y, r.w, h);
       const tx = r.k === 1 ? PRINT.title[0] : x; // the big title sits a little left, as in Figma
       drawCells(c, titleCells(c, item, tx, y + h + r.gap, r.box, r.px).cells, CREAM);
@@ -962,18 +967,58 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('on'), 2600);
 }
 
-/* ---------- sync between windows (#screen on one display, #slider on another) ---------- */
+/* ---------- sync: between windows on one computer, and between devices through server.js ---------- */
+
+// server.js relays every message to every page it served (Server-Sent Events down, POST up).
+// Opened any other way, /events isn't there and this stays quiet.
+const Net = (() => {
+  const id = Math.random().toString(36).slice(2);
+  let ok = false, pendingT = null, tTimer = 0;
+  if (/^https?:$/.test(location.protocol) && 'EventSource' in window) {
+    const es = new EventSource('/events');
+    es.onopen = () => { ok = true; };
+    es.onerror = () => { ok = false; };
+    es.onmessage = (e) => {
+      let m = null;
+      try { m = JSON.parse(e.data); } catch (err) { return; }
+      if (m && m.from !== id) receive(m);
+    };
+  }
+  const post = (msg) => fetch('/send', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...msg, from: id }), keepalive: true,
+  }).catch(() => {});
+  return {
+    send(msg) {
+      if (!ok) return;
+      // the knob moving: at most ~30 messages a second, always ending on the latest
+      if (Object.keys(msg).every((k) => k === 't' || k === 'drag')) {
+        pendingT = msg;
+        if (!tTimer) tTimer = setTimeout(() => { tTimer = 0; post(pendingT); }, 33);
+        return;
+      }
+      post(msg);
+    },
+  };
+})();
+
 
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('cosmic-scale-2') : null;
 const KEY = 'cosmic-scale-2';
 function send(msg) {
   if (channel) channel.postMessage(msg);
   try { localStorage.setItem(KEY, JSON.stringify({ ...msg, n: Math.random() })); } catch (e) { /* storage blocked */ }
+  Net.send(msg);
 }
 function receive(msg) {
   if (!msg) return;
+  if (!App.ready) { App.inbox.push(msg); return; } // still loading: apply once the page is set up
   const now = performance.now();
-  if (typeof msg.t === 'number' && !App.dragging) { App.tTarget = clamp(msg.t, 0, N - 1); updateButtons(); }
+  if (typeof msg.t === 'number' && !App.dragging) {
+    App.tTarget = clamp(msg.t, 0, N - 1);
+    App.remoteDrag = !!msg.drag;
+    updateButtons();
+  }
   if (msg.phase === 'main' && App.phase === 'intro') leaveIntro(now);
   if (msg.phase === 'intro') enterIntro(now);
   if (typeof msg.pick === 'string') pickUp(msg.pick, now);
@@ -987,7 +1032,7 @@ window.addEventListener('storage', (e) => {
 
 function setTarget(t) {
   App.tTarget = clamp(t, 0, N - 1);
-  send({ t: App.tTarget });
+  send({ t: App.tTarget, drag: App.dragging });
   updateButtons();
 }
 
@@ -1052,7 +1097,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (App.phase === 'intro') { start(); return; }
   if (App.phase !== 'main') return;
   const slug = tileAt(...screenPoint(e));
-  if (slug) { pickUp(slug); send({ pick: slug }); }
+  if (slug) { pickUp(slug); send({ pick: slug, pinned: App.pinned, t: App.tTarget }); }
 });
 canvas.addEventListener('pointermove', (e) => {
   canvas.style.cursor = App.phase === 'main' && tileAt(...screenPoint(e)) ? 'pointer' : '';
@@ -1143,6 +1188,8 @@ async function init() {
   loadImage((window.ASSET_DATA && window.ASSET_DATA.logo) || 'assets/cern-logo.svg').then((im) => { assets.logo = im; });
   layout();
   enterIntro(performance.now());
+  App.ready = true;
+  App.inbox.splice(0).forEach(receive);
   requestAnimationFrame(frame);
 }
 
