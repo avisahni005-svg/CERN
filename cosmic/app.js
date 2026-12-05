@@ -5,7 +5,7 @@
 //         on the screen or the slider, starts.
 // Screen: the object under the slider knob fills the top; between two objects the next one grows out of
 //         the centre of the current one in halftone dots. + puts that object on the screen, − takes the
-//         biggest one away again (8 at most). They are laid out like the poster: smallest first, in rows
+//         biggest one away again (9 at most). They are laid out like the poster: smallest first, in rows
 //         that hold more, smaller pictures the further down they go. Tapping one of them brings it up to be
 //         the big one, and the slider carries on from it (+ puts it back).
 //
@@ -24,7 +24,7 @@ const CREAM = '#faf9ed';
 const RED = '#ff0000';
 const FONT = '"Akkurat Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace';
 const IMAGE_DIR = 'images/';
-const MAX_ITEMS = 8;
+const MAX_ITEMS = 9;
 const ASPECT = 1540 / 819;    // every picture on the screen has the shape of the big one in Screen 1.1
 const MOVE = 0.85;            // seconds for a picture to move to its new place
 
@@ -751,7 +751,7 @@ function addCurrent() {
   if (App.phase !== 'main') return;
   const item = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
   if (App.pinned.includes(item.slug)) { toast(item.name + ' IS ALREADY ON THE SCREEN'); return; }
-  if (App.pinned.length >= MAX_ITEMS) { toast('EIGHT AT MOST · − TAKES THE BIGGEST AWAY'); return; }
+  if (App.pinned.length >= MAX_ITEMS) { toast('NINE AT MOST · − TAKES THE BIGGEST AWAY'); return; }
   setPinned([...App.pinned, item.slug]);
   send({ pinned: App.pinned });
 }
@@ -804,8 +804,9 @@ function restart() {
 /* ---------- postcard: 4 × 6 in (Figma "Print 1.x", 860 × 1289) ---------- */
 
 // The slider's object and the ones added to the screen. With 1–3 of them: the first big with its title
-// (and, alone, its text), the others small underneath (Print 1.1–1.3); with more: a grid of small ones,
-// 2 across (Print 1.3, the second one), 3 across from 7 on.
+// (and, alone, its text), the others small underneath (Print 1.1–1.3). With more, like the poster: the
+// first on a row of its own, then rows of 2, 3 and 4, each picture smaller than the row above, titles
+// underneath as in the Print frames. The pictures' shape is chosen so the rows fill the card.
 const CARD = { w: 860, h: 1289, inW: 4, inH: 6, dpi: 300 };
 const PRINT = {
   logo: [58, 45, 295, 31],
@@ -814,7 +815,7 @@ const PRINT = {
   title: [49, 520], titlePx: 93,
   desc: [276, 786], descW: 526,
   small: { y: 712, xs: [58, 445], w: 357, h: 190, label: 17, px: 46.5 },
-  grid: { y: 104, step: 370, bottom: 1249 },
+  poster: { y: 104, bottom: 1249, colGap: 26, rowGap: 26, aspect: [1.6, 2.4] },
 };
 const assets = { logo: null };
 
@@ -853,15 +854,46 @@ function drawCard(c, items) {
     return;
   }
 
-  const G = PRINT.grid;
-  const cols = items.length <= 6 ? 2 : 3;
-  const gap = 30;
-  const w = (PRINT.big[2] - (cols - 1) * gap) / cols;
-  const k = w / S.w, h = S.h * k, px = S.px * k;
-  const rows = Math.ceil(items.length / cols);
-  const natural = cols === 2 ? G.step : h + S.label * k + 3 * px * TITLE_LH + gap + 10;
-  const step = Math.min(natural, (G.bottom - G.y + gap) / rows);
-  items.forEach((item, j) => small(item, PRINT.big[0] + (j % cols) * (w + gap), G.y + Math.floor(j / cols) * step, w, h, px));
+  posterCard(c, items);
+}
+
+function posterCard(c, items) {
+  const P = PRINT.poster, S = PRINT.small;
+  const X = PRINT.big[0], W = PRINT.big[2];
+  const rows = [];
+  for (let k = 1, i = 0; i < items.length; i += k, k++) rows.push({ k, items: items.slice(i, i + k) });
+
+  // the text takes what it needs (shrinking a little if it must); the pictures get the rest
+  let a = P.aspect[0];
+  for (let fs = 1; fs >= 0.5; fs -= 0.05) {
+    let text = 0, widths = 0;
+    rows.forEach((r) => {
+      r.w = (W - (r.k - 1) * P.colGap) / r.k;
+      const big = r.k === 1;
+      r.px = (big ? PRINT.titlePx : S.px * (r.w / S.w)) * fs;
+      r.gap = big ? 14 : S.label * (r.w / S.w);
+      const box = { w: big ? W + 9 : r.w, h: big ? 2 * r.px * TITLE_LH : 3 * r.px * TITLE_LH };
+      r.textH = Math.max(...r.items.map((it) => titleCells(c, it, 0, 0, box, r.px).h));
+      r.box = box;
+      text += r.gap + r.textH;
+      widths += r.w;
+    });
+    a = widths / (P.bottom - P.y - text - P.rowGap * (rows.length - 1));
+    if (a > 0 && a <= P.aspect[1]) break;
+  }
+  a = clamp(a, P.aspect[0], P.aspect[1]);
+
+  let y = P.y;
+  rows.forEach((r) => {
+    const h = r.w / a;
+    r.items.forEach((item, j) => {
+      const x = X + j * (r.w + P.colGap);
+      drawItemImage(c, item, x, y, r.w, h);
+      const tx = r.k === 1 ? PRINT.title[0] : x; // the big title sits a little left, as in Figma
+      drawCells(c, titleCells(c, item, tx, y + h + r.gap, r.box, r.px).cells, CREAM);
+    });
+    y += h + r.gap + r.textH + P.rowGap;
+  });
 }
 
 // PNGs carry no size of their own: add a pHYs chunk so the file opens and prints at 4 × 6 in
