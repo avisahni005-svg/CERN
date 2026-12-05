@@ -1047,7 +1047,9 @@ const Net = (() => {
    on the web (?join=<room>#slider) and connects to the screen directly (WebRTC, through the free PeerJS
    service to find each other). The screen passes everything on to every slider that joined. */
 
-const SITE = 'https://avisahni005-svg.github.io/CERN/cosmic/'; // where phones open the slider (GitHub Pages)
+// where phones open the slider: the page straight from this GitHub branch, through raw.githack.com (no GitHub
+// Pages setting needed). With GitHub Pages turned on, 'https://avisahni005-svg.github.io/CERN/cosmic/' works too.
+const SITE = 'https://raw.githack.com/avisahni005-svg/CERN/claude/charming-wright-7vmj0a/cosmic/index.html';
 
 const Link = (() => {
   const params = new URLSearchParams(location.search);
