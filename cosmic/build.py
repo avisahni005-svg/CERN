@@ -16,6 +16,7 @@ else:
 images = {f[:-4]: 'data:image/jpeg;base64,' + b64('images/' + f)
           for f in sorted(os.listdir(os.path.join(here, 'images'))) if f.endswith('.jpg')}
 data = 'window.IMAGE_DATA = ' + json.dumps(images, indent=0) + ';\n'
+data += 'window.ASSET_DATA = ' + json.dumps({'logo': 'data:image/svg+xml;base64,' + b64('assets/cern-logo.svg')}) + ';\n'
 inline = lambda name: '<script>\n' + read(name) + '\n</script>'
 html = html.replace('<script src="data.js"></script>', '<script>' + data + '</script>\n' + inline('data.js'))
 html = html.replace('<script src="app.js"></script>', inline('app.js'))

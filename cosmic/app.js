@@ -5,13 +5,15 @@
 //         on the screen or the slider, starts.
 // Screen: the object under the slider knob fills the top; between two objects the next one grows out of
 //         the centre of the current one in halftone dots. + puts that object on the screen, − takes the
-//         biggest one away again (7 at most). They are laid out like the poster: smallest first, in rows
-//         that hold more, smaller pictures the further down they go.
+//         biggest one away again (8 at most). They are laid out like the poster: smallest first, in rows
+//         that hold more, smaller pictures the further down they go. Tapping one of them brings it up to be
+//         the big one, and the slider carries on from it (+ puts it back).
 //
 // Views:  index.html          both, stacked
 //         index.html#screen   only the screen (e.g. on a monitor)
 //         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
-// Keys:   ← → step · + add · − remove the biggest · P save a picture · R back to the start · F fullscreen
+// Keys:   ← → step · + add · − remove the biggest · P save a 4 × 6 in postcard · R back to the start · F fullscreen
+// Tap:    a small picture on the screen to make it the big one
 
 'use strict';
 
@@ -22,10 +24,9 @@ const CREAM = '#faf9ed';
 const RED = '#ff0000';
 const FONT = '"Akkurat Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace';
 const IMAGE_DIR = 'images/';
-const MAX_ITEMS = 7;
+const MAX_ITEMS = 8;
 const ASPECT = 1540 / 819;    // every picture on the screen has the shape of the big one in Screen 1.1
 const MOVE = 0.85;            // seconds for a picture to move to its new place
-const PRINT_SCALE = 2;
 
 const font = (px) => `${px}px ${FONT}`;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -93,6 +94,7 @@ const App = {
   hero: { from: FULL.img, to: FULL.img, cur: FULL.img, t0: 0, layout: null, textKey: null, title: null, desc: null, dots: [] },
   tiles: new Map(),
   intro: null,
+  ghost: null,     // the big picture fading out when a small one is tapped
   k: 1,
   pixelsOk: true,
 };
@@ -284,9 +286,8 @@ function makeTape(to, from, speed, now = performance.now(), delay = 0) {
 }
 
 // draw a tape at time now: old characters, rolling ones, then the new ones, column by column
-function drawTape(c, tape, now, color, settled) {
+function drawTape(c, tape, now, color) {
   if (!tape) return;
-  if (settled) { drawCells(c, tape.to, color); return; }
   const el = (now - tape.t0) / 1000;
   c.textAlign = 'left';
   c.textBaseline = 'alphabetic';
@@ -492,22 +493,17 @@ function computeLayout(c, n) {
   return L;
 }
 
-// title (and, for the slider's object, its text) beside a picture, with a red dot before the title
+// title (and, for the slider's object, its text) beside a picture; no red dots once the pictures are smaller
 function sideLabel(c, item, geo, maxPx, withDesc) {
-  const [x, y, , h] = geo.img;
-  const r = maxPx >= 31 ? 5.5 : Math.max(2.5, maxPx * 0.18);
-  const dotX = x + geo.img[2] + Math.max(12, maxPx * 0.45);
-  const tx = dotX + 2 * r + 6 + maxPx * 0.12;
-  const right = geo.right - (withDesc ? 26 : 0);
+  const [x, y, w, h] = geo.img;
+  const tx = x + w + Math.max(14, maxPx * 0.55);
+  const right = geo.right;
   let desc = null, descH = 0;
   const descW = Math.min(526, right - tx);
   if (withDesc) descH = descCells(c, item, tx, 0, descW).h;
   const title = titleCells(c, item, tx, y, { w: right - tx, h: withDesc ? h - descH - 34 : h }, maxPx);
   if (withDesc) desc = descCells(c, item, tx, y + title.h + 34, descW);
-  const dy = title.capTop + r;
-  const dots = [[dotX + r, dy, r]];
-  if (withDesc) dots.push([geo.right - 5.5, dy, 5.5]);
-  return { title: title.cells, desc: desc ? desc.cells : [], dots };
+  return { title: title.cells, desc: desc ? desc.cells : [], dots: [] };
 }
 
 function heroText(c, item, L) {
@@ -551,13 +547,12 @@ function relayout(now) {
       const start = t ? t.cur : hero.cur;
       t = { item, cur: start, ref: geo.img };
       t.tape = makeTape(label.title, [], LABEL_SPEED, now, MOVE * 0.7);
-      t.dotsAt = now + MOVE * 700;
       App.tiles.set(slug, t);
     } else {
       t.tape = makeTape(label.title, [], LABEL_SPEED, -1e9);
     }
     t.ref = geo.img;
-    t.dots = label.dots;
+    t.right = geo.right;
     t.out = false;
     moveTo(t, geo.img, now);
   });
@@ -606,22 +601,28 @@ function update(now, dt) {
   });
 }
 
-function drawScreen(c, k, now, settled = false) {
+function drawScreen(c, k, now) {
   c.setTransform(k, 0, 0, k, 0, 0);
   c.fillStyle = `rgb(${BG})`;
   c.fillRect(0, 0, SW, SH);
   if (App.phase !== 'main') { drawStart(c, now); return; }
 
   const hero = App.hero;
-  const since = settled ? 1e9 : (now - App.mainT0) / 1000;
-  const t = settled ? Math.round(App.tTarget) : clamp(App.tShown, 0, N - 1);
+  const since = (now - App.mainT0) / 1000;
+  const t = clamp(App.tShown, 0, N - 1);
   const i = Math.min(N - 1, Math.floor(t)), p = i === N - 1 ? 0 : t - i;
   const A = ITEMS[i], B = ITEMS[Math.min(N - 1, i + 1)];
-  const rect = settled ? hero.to : hero.cur;
+  const rect = hero.cur;
 
   c.globalAlpha = smooth(0, 0.9, since);
   drawTimeline(c, mix(A.log, B.log, p), App.pinned.map((s) => BY_SLUG.get(s)));
   c.globalAlpha = 1;
+
+  // the big picture that was there before a small one was tapped, fading out under it
+  if (App.ghost) {
+    const g = App.ghost, a = 1 - (now - g.t0) / 400;
+    if (a > 0) { c.globalAlpha = ease(a); drawItemImage(c, g.item, ...g.rect); c.globalAlpha = 1; } else App.ghost = null;
+  }
 
   // the picture: on first showing it grows out of the black, then it follows the slider
   const reveal = since / 1.5;
@@ -631,14 +632,12 @@ function drawScreen(c, k, now, settled = false) {
   c.globalAlpha = smooth(0.2, 0.7, since);
   hero.dots.forEach(([x, y, r]) => drawDot(c, x, y, r));
   c.globalAlpha = 1;
-  drawTape(c, hero.title, now, CREAM, settled);
-  drawTape(c, hero.desc, now, RED, settled);
+  drawTape(c, hero.title, now, CREAM);
+  drawTape(c, hero.desc, now, RED);
 
   // the added objects
   App.tiles.forEach((tile) => {
-    if (settled && tile.out) return;
-    const cur = settled ? tile.to : tile.cur;
-    const [x, y, w, h] = cur;
+    const [x, y, w, h] = tile.cur;
     drawItemImage(c, tile.item, x, y, w, h);
     // the title moves and scales with its picture
     const [rx, ry, rw, rh] = tile.ref;
@@ -646,8 +645,7 @@ function drawScreen(c, k, now, settled = false) {
     c.translate(x, y);
     c.scale(w / rw, h / rh);
     c.translate(-rx, -ry);
-    if (!tile.out && (settled || now >= tile.dotsAt)) tile.dots.forEach(([dx, dy, r]) => drawDot(c, dx, dy, r));
-    drawTape(c, tile.tape, now, CREAM, settled);
+    drawTape(c, tile.tape, now, CREAM);
     c.restore();
   });
 }
@@ -686,6 +684,7 @@ function enterIntro(now) {
   App.intro = buildIntro(now);
   App.pinned = [];
   App.tiles.clear();
+  App.ghost = null;
   App.layoutKey = null;
   App.layout = computeLayout(ctx, 0);
   Object.assign(App.hero, { from: FULL.img, to: FULL.img, cur: FULL.img, textKey: null, title: null, desc: null, dots: [] });
@@ -752,7 +751,7 @@ function addCurrent() {
   if (App.phase !== 'main') return;
   const item = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
   if (App.pinned.includes(item.slug)) { toast(item.name + ' IS ALREADY ON THE SCREEN'); return; }
-  if (App.pinned.length >= MAX_ITEMS) { toast('SEVEN AT MOST · − TAKES THE BIGGEST AWAY'); return; }
+  if (App.pinned.length >= MAX_ITEMS) { toast('EIGHT AT MOST · − TAKES THE BIGGEST AWAY'); return; }
   setPinned([...App.pinned, item.slug]);
   send({ pinned: App.pinned });
 }
@@ -761,6 +760,18 @@ function removeBiggest() {
   if (App.phase !== 'main' || !App.pinned.length) return;
   setPinned(App.pinned.slice(0, -1)); // smallest first, so the biggest is last
   send({ pinned: App.pinned });
+}
+
+// a tapped small picture moves up to be the big one, and the slider carries on from it
+function pickUp(slug, now = performance.now()) {
+  const item = BY_SLUG.get(slug);
+  if (App.phase !== 'main' || !item) return;
+  const hero = App.hero, tile = App.tiles.get(slug);
+  App.ghost = { item: ITEMS[heroItemIndex()], rect: hero.cur, t0: now };
+  if (tile && !tile.out) hero.cur = tile.cur; // the big picture starts from where the small one was
+  App.tiles.delete(slug);
+  App.tTarget = App.tShown = item.i;
+  setPinned(App.pinned.filter((s) => s !== slug));
 }
 
 function setPinned(list) {
@@ -790,28 +801,117 @@ function restart() {
   send({ phase: 'intro' });
 }
 
+/* ---------- postcard: 4 × 6 in (Figma "Print 1.x", 860 × 1289) ---------- */
+
+// The slider's object and the ones added to the screen. With 1–3 of them: the first big with its title
+// (and, alone, its text), the others small underneath (Print 1.1–1.3); with more: a grid of small ones,
+// 2 across (Print 1.3, the second one), 3 across from 7 on.
+const CARD = { w: 860, h: 1289, inW: 4, inH: 6, dpi: 300 };
+const PRINT = {
+  logo: [58, 45, 295, 31],
+  head: { right: 802, top: 58, text: 'THE COSMIC SCALE' },
+  big: [58, 104, 744, 396],
+  title: [49, 520], titlePx: 93,
+  desc: [276, 786], descW: 526,
+  small: { y: 712, xs: [58, 445], w: 357, h: 190, label: 17, px: 46.5 },
+  grid: { y: 104, step: 370, bottom: 1249 },
+};
+const assets = { logo: null };
+
+function cardItems() {
+  const hero = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
+  return [hero, ...App.pinned.filter((s) => s !== hero.slug).map((s) => BY_SLUG.get(s))];
+}
+
+function drawCard(c, items) {
+  c.fillStyle = '#000';
+  c.fillRect(0, 0, CARD.w, CARD.h);
+  if (assets.logo) c.drawImage(assets.logo, ...PRINT.logo);
+  c.font = font(DESC.px);
+  c.fillStyle = CREAM;
+  c.textAlign = 'right';
+  c.textBaseline = 'alphabetic';
+  c.fillText(PRINT.head.text, PRINT.head.right, PRINT.head.top + baseline(c, DESC.px, DESC.lh));
+  c.textAlign = 'left';
+
+  const S = PRINT.small;
+  const small = (item, x, y, w, h, px) => {
+    drawItemImage(c, item, x, y, w, h);
+    drawCells(c, titleCells(c, item, x, y + h + S.label * (w / S.w), { w, h: 3 * px * TITLE_LH }, px).cells, CREAM);
+  };
+
+  if (items.length <= 3) {
+    const [first, ...rest] = items;
+    drawItemImage(c, first, ...PRINT.big);
+    const [tx, ty] = PRINT.title;
+    const titleBottom = rest.length ? S.y - 16 : PRINT.desc[1] - 20;
+    drawCells(c, titleCells(c, first, tx, ty, { w: PRINT.big[2] + 9, h: titleBottom - ty }, PRINT.titlePx).cells, CREAM);
+    if (!rest.length) drawCells(c, descCells(c, first, ...PRINT.desc, PRINT.descW).cells, RED);
+    // one: on the right, as in Print 1.2; two: side by side, as in Print 1.3
+    const xs = rest.length === 1 ? [S.xs[1]] : S.xs;
+    rest.forEach((item, j) => small(item, xs[j], S.y, S.w, S.h, S.px));
+    return;
+  }
+
+  const G = PRINT.grid;
+  const cols = items.length <= 6 ? 2 : 3;
+  const gap = 30;
+  const w = (PRINT.big[2] - (cols - 1) * gap) / cols;
+  const k = w / S.w, h = S.h * k, px = S.px * k;
+  const rows = Math.ceil(items.length / cols);
+  const natural = cols === 2 ? G.step : h + S.label * k + 3 * px * TITLE_LH + gap + 10;
+  const step = Math.min(natural, (G.bottom - G.y + gap) / rows);
+  items.forEach((item, j) => small(item, PRINT.big[0] + (j % cols) * (w + gap), G.y + Math.floor(j / cols) * step, w, h, px));
+}
+
+// PNGs carry no size of their own: add a pHYs chunk so the file opens and prints at 4 × 6 in
+function pngWithDpi(buf, dpi) {
+  const crcTable = pngWithDpi.t || (pngWithDpi.t = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  }));
+  const crc = (bytes) => { let c = 0xffffffff; for (const b of bytes) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const ppm = Math.round(dpi / 0.0254);
+  const chunk = new Uint8Array(21);
+  const v = new DataView(chunk.buffer);
+  v.setUint32(0, 9);
+  chunk.set([0x70, 0x48, 0x59, 0x73], 4); // "pHYs"
+  v.setUint32(8, ppm); v.setUint32(12, ppm); chunk[16] = 1;
+  v.setUint32(17, crc(chunk.subarray(4, 17)));
+  const src = new Uint8Array(buf), at = 8 + 25; // after the signature and IHDR
+  const out = new Uint8Array(src.length + chunk.length);
+  out.set(src.subarray(0, at)); out.set(chunk, at); out.set(src.subarray(at), at + chunk.length);
+  return new Blob([out], { type: 'image/png' });
+}
+
 let saving = false;
-function savePicture() {
+function savePostcard() {
   if (saving || App.phase !== 'main') return;
   saving = true;
   btn.print.classList.add('off');
   const done = () => { saving = false; updateButtons(); };
+  const items = cardItems();
   try {
     const cv = document.createElement('canvas');
-    cv.width = SW * PRINT_SCALE;
-    cv.height = SH * PRINT_SCALE;
-    drawScreen(cv.getContext('2d'), PRINT_SCALE, performance.now(), true);
-    cv.toBlob((blob) => {
+    cv.width = CARD.inW * CARD.dpi;   // 1200 × 1800 px
+    cv.height = CARD.inH * CARD.dpi;
+    const c = cv.getContext('2d');
+    const s = cv.height / CARD.h;
+    c.setTransform(s, 0, 0, s, (cv.width - CARD.w * s) / 2, 0);
+    drawCard(c, items);
+    cv.toBlob(async (blob) => {
       if (!blob) { toast('COULD NOT SAVE'); done(); return; }
+      const file = pngWithDpi(await blob.arrayBuffer(), CARD.dpi);
       const d = new Date(), z = (v) => String(v).padStart(2, '0');
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `cosmic-scale-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`;
+      a.href = URL.createObjectURL(file);
+      a.download = `cosmic-scale-postcard-${items[0].slug}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      toast('SAVED');
+      toast('POSTCARD SAVED · 4 × 6 IN');
       done();
     }, 'image/png');
   } catch (e) {
@@ -844,6 +944,7 @@ function receive(msg) {
   if (typeof msg.t === 'number' && !App.dragging) { App.tTarget = clamp(msg.t, 0, N - 1); updateButtons(); }
   if (msg.phase === 'main' && App.phase === 'intro') leaveIntro(now);
   if (msg.phase === 'intro') enterIntro(now);
+  if (typeof msg.pick === 'string') pickUp(msg.pick, now);
   if (Array.isArray(msg.pinned)) setPinned(msg.pinned);
 }
 if (channel) channel.onmessage = (e) => receive(e.data);
@@ -887,7 +988,7 @@ slider.addEventListener('pointerup', release);
 slider.addEventListener('pointercancel', release);
 slider.addEventListener('pointerdown', (e) => { if (App.phase === 'intro') { e.preventDefault(); start(); } });
 
-[['add', addCurrent], ['remove', removeBiggest], ['print', savePicture]].forEach(([id, fn]) => {
+[['add', addCurrent], ['remove', removeBiggest], ['print', savePostcard]].forEach(([id, fn]) => {
   const el = btn[id];
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -901,7 +1002,29 @@ slider.addEventListener('pointerdown', (e) => { if (App.phase === 'intro') { e.p
   el.addEventListener('pointerleave', up);
 });
 
-canvas.addEventListener('pointerdown', () => { if (App.phase === 'intro') start(); });
+// on the screen: tap to start, then tap a small picture to bring it up
+function screenPoint(e) {
+  const r = canvas.getBoundingClientRect();
+  return [(e.clientX - r.left) * SW / r.width, (e.clientY - r.top) * SH / r.height];
+}
+function tileAt(x, y) {
+  for (const [slug, t] of App.tiles) {
+    if (t.out) continue;
+    const [tx, ty, tw, th] = t.cur;
+    const label = (t.right - (t.to[0] + t.to[2])) * (tw / t.to[2]); // its title counts too
+    if (x >= tx && x <= tx + tw + label && y >= ty && y <= ty + th) return slug;
+  }
+  return null;
+}
+canvas.addEventListener('pointerdown', (e) => {
+  if (App.phase === 'intro') { start(); return; }
+  if (App.phase !== 'main') return;
+  const slug = tileAt(...screenPoint(e));
+  if (slug) { pickUp(slug); send({ pick: slug }); }
+});
+canvas.addEventListener('pointermove', (e) => {
+  canvas.style.cursor = App.phase === 'main' && tileAt(...screenPoint(e)) ? 'pointer' : '';
+});
 
 // the screen scrolls too
 let wheelTimer = 0;
@@ -920,7 +1043,7 @@ window.addEventListener('keydown', (e) => {
   if (step) { e.preventDefault(); if (App.phase === 'main') setTarget(Math.round(App.tTarget) + step); }
   else if (e.key === '+' || e.key === '=') addCurrent();
   else if (e.key === '-' || e.key === '_') removeBiggest();
-  else if (e.key === 'p' || e.key === 'P') savePicture();
+  else if (e.key === 'p' || e.key === 'P') savePostcard();
   else if (e.key === 'r' || e.key === 'R') restart();
   else if (e.key === 'f' || e.key === 'F') {
     if (document.fullscreenElement) document.exitFullscreen();
@@ -985,6 +1108,7 @@ async function init() {
     new Promise((r) => setTimeout(r, 2500)),
   ]).catch(() => {});
   loadItems();
+  loadImage((window.ASSET_DATA && window.ASSET_DATA.logo) || 'assets/cern-logo.svg').then((im) => { assets.logo = im; });
   layout();
   enterIntro(performance.now());
   requestAnimationFrame(frame);
