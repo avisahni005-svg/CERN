@@ -12,9 +12,12 @@
 // Views:  index.html          both, stacked
 //         index.html#screen   only the screen (e.g. on a monitor)
 //         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
-//         node server.js      serves it on the network, so the screen and the slider can be on different devices
+//         QR code             on the screen: scanning it opens the slider on a phone or any other device, over
+//                             the internet (see Link below)
+//         node server.js      or: serves it on the network, so the screen and the slider can be on different devices
 //                             (e.g. the screen on an iPad, the slider on a laptop): they follow each other through it
 // Keys:   ← → step · + add · − remove the biggest · P save a 4 × 6 in postcard · R back to the start · F fullscreen
+//         Q shows the QR code for the slider
 // Tap:    a small picture on the screen to make it the big one
 
 'use strict';
@@ -79,6 +82,7 @@ const START = {
   left: 97, right: 1572,                 // Start.2: where "LOOK WITHIN" starts and "TO GO BEYOND" ends
   dots: [[70.5, 617], [1600.5, 617]],
   ring: { x: 840, y: 645, r: [208.5, 142.5] },
+  qr: { y: 551, size: 150 },             // in the inner ring, above Tap to Start
   tap: { px: 19, lh: 23, text: 'Tap to Start' },
 };
 
@@ -108,6 +112,7 @@ const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d');
 const slider = document.getElementById('slider');
 const knob = document.getElementById('knob');
+const sg = document.getElementById('sg');
 const btn = { add: document.getElementById('add'), remove: document.getElementById('remove'), print: document.getElementById('print') };
 
 /* ---------- images ---------- */
@@ -127,12 +132,17 @@ function cover(w, h, aspect) {
   return [0, (h - sh) / 2, w, sh];
 }
 
-function loadItems() {
-  const order = ITEMS.slice().sort((a, b) => Math.abs(a.i - App.tTarget) - Math.abs(b.i - App.tTarget));
-  order.forEach((item) => {
+function loadItem(item) {
+  if (!item.loading) {
     const src = (window.IMAGE_DATA && window.IMAGE_DATA[item.slug]) || IMAGE_DIR + item.slug + '.jpg';
-    loadImage(src).then((im) => { if (im) item.img = im; });
-  });
+    item.loading = loadImage(src).then((im) => { if (im) item.img = im; return item; });
+  }
+  return item.loading;
+}
+
+// all of them, nearest the knob first (a slider on its own, e.g. a phone, loads only what a postcard needs)
+function loadItems() {
+  ITEMS.slice().sort((a, b) => Math.abs(a.i - App.tTarget) - Math.abs(b.i - App.tTarget)).forEach(loadItem);
 }
 
 // object-fit: cover crop of an item's photo for a frame of this shape (cached per shape)
@@ -653,6 +663,23 @@ function drawScreen(c, k, now) {
     drawTape(c, tile.tape, now, CREAM);
     c.restore();
   });
+
+  // the QR code, bottom right: while a screen on its own has no slider yet, or when asked for (Q)
+  const wantQR = !Link.guest && (App.showQR || (App.view === 'screen' && Link.sliders === 0));
+  App.qrAlpha = mix(App.qrAlpha || 0, wantQR ? 1 : 0, 0.12);
+  if (App.qrAlpha > 0.01) {
+    const size = 128, x = 1606 - size, y = 1258 - size;
+    c.globalAlpha = App.qrAlpha;
+    c.fillStyle = '#000';
+    c.fillRect(x - 24, y - 50, size + 24, size + 50);
+    c.font = font(DESC.px);
+    c.fillStyle = RED;
+    c.textAlign = 'right';
+    c.fillText('SLIDER', x + size, y - 14);
+    c.textAlign = 'left';
+    c.globalAlpha = 1;
+    drawQR(c, x, y, size, App.qrAlpha);
+  }
 }
 
 /* ---------- start screens ---------- */
@@ -672,7 +699,9 @@ function buildIntro(now) {
   const T = START.tap;
   c.font = font(T.px);
   const tapCells = [];
-  pushCells(c, tapCells, T.text, START.ring.x - c.measureText(T.text).width / 2, START.ring.y - T.lh / 2 + baseline(c, T.px, T.lh), T.px, 0, 0);
+  // with a QR code in the rings (to open the slider on a phone), "Tap to Start" goes under it
+  const ty = Link.guest ? START.ring.y : START.qr.y + START.qr.size + 12 + T.lh / 2;
+  pushCells(c, tapCells, T.text, START.ring.x - c.measureText(T.text).width / 2, ty - T.lh / 2 + baseline(c, T.px, T.lh), T.px, 0, 0);
   const seed = (Math.random() * 1e6) | 0;
   const tapeA = makeTape(A, [], TITLE_SPEED, now, INTRO.text);
   const tapeB = makeTape(B, [], TITLE_SPEED, now, INTRO.text);
@@ -747,6 +776,10 @@ function drawStart(c, now) {
     c.stroke();
   });
   c.globalAlpha = 1;
+  if (!Link.guest) {
+    const q = START.qr;
+    drawQR(c, START.ring.x - q.size / 2, q.y, q.size, smooth(INTRO.tap - 0.3, INTRO.tap + 0.5, t) * (1 - out));
+  }
   drawTape(c, I.tap, now, RED);
 }
 
@@ -929,6 +962,10 @@ function savePostcard() {
   btn.print.classList.add('off');
   const done = () => { saving = false; updateButtons(); };
   const items = cardItems();
+  Promise.all(items.map(loadItem)).then(() => renderPostcard(items, done));
+}
+
+function renderPostcard(items, done) {
   try {
     const cv = document.createElement('canvas');
     cv.width = CARD.inW * CARD.dpi;   // 1200 × 1800 px
@@ -971,37 +1008,150 @@ function toast(msg) {
 
 // server.js relays every message to every page it served (Server-Sent Events down, POST up).
 // Opened any other way, /events isn't there and this stays quiet.
+// the knob moving sends a lot: at most ~30 messages a second, always ending on the latest
+function throttled(post) {
+  let pending = null, timer = 0;
+  const flush = () => { clearTimeout(timer); timer = 0; if (pending) { post(pending); pending = null; } };
+  return (msg) => {
+    if (Object.keys(msg).every((k) => k === 't' || k === 'drag')) {
+      pending = msg;
+      if (!timer) timer = setTimeout(flush, 33);
+      return;
+    }
+    flush();
+    post(msg);
+  };
+}
+
 const Net = (() => {
   const id = Math.random().toString(36).slice(2);
-  let ok = false, pendingT = null, tTimer = 0;
+  let ok = false;
   if (/^https?:$/.test(location.protocol) && 'EventSource' in window) {
     const es = new EventSource('/events');
     es.onopen = () => { ok = true; };
-    es.onerror = () => { ok = false; };
+    es.onerror = () => { ok = false; if (es.readyState === 2) es.close(); };
     es.onmessage = (e) => {
       let m = null;
       try { m = JSON.parse(e.data); } catch (err) { return; }
       if (m && m.from !== id) receive(m);
     };
   }
-  const post = (msg) => fetch('/send', {
+  const post = throttled((msg) => fetch('/send', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...msg, from: id }), keepalive: true,
-  }).catch(() => {});
+  }).catch(() => {}));
+  return { send(msg) { if (ok) post(msg); } };
+})();
+
+/* A phone, tablet or another computer joins by scanning the QR code on the screen: it opens the slider
+   on the web (?join=<room>#slider) and connects to the screen directly (WebRTC, through the free PeerJS
+   service to find each other). The screen passes everything on to every slider that joined. */
+
+const SITE = 'https://avisahni005-svg.github.io/CERN/cosmic/'; // where phones open the slider (GitHub Pages)
+
+const Link = (() => {
+  const params = new URLSearchParams(location.search);
+  const join = (params.get('join') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const guest = !!join;
+  const ID = (r) => 'cosmic-scale-' + r;
+  let room = join;
+  if (!guest) {
+    try { room = localStorage.getItem('cosmic-room') || ''; } catch (e) { /* none */ }
+    if (!room) {
+      const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+      room = Array.from({ length: 6 }, () => abc[Math.floor(Math.random() * abc.length)]).join('');
+      try { localStorage.setItem('cosmic-room', room); } catch (e) { /* the code changes on each visit then */ }
+    }
+  }
+  // where a phone should go: this page's own address when it's on the web or the network, else the site
+  const web = /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[::1\])/.test(location.hostname);
+  const url = (web ? location.origin + location.pathname : SITE) + '?join=' + room + '#slider';
+
+  const conns = new Set(); // the screen: every slider that joined
+  let peer = null, host = null, tries = 0;
+  const ready = () => typeof peerjs !== 'undefined';
+
+  function hostStart() {
+    peer = new peerjs.Peer(ID(room), { debug: 0 });
+    peer.on('connection', (c) => {
+      c.on('open', () => {
+        conns.add(c);
+        c.send({ t: App.tTarget, pinned: App.pinned, phase: App.phase === 'intro' ? 'intro' : 'main' });
+        toast('A SLIDER JOINED');
+      });
+      c.on('data', (m) => {
+        if (!m || typeof m !== 'object') return;
+        receive(m);
+        conns.forEach((o) => { if (o !== c && o.open) o.send(m); });
+      });
+      const gone = () => conns.delete(c);
+      c.on('close', gone);
+      c.on('error', gone);
+    });
+    peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+    peer.on('error', (e) => {
+      // this screen reloaded and the old one hasn't let go of the code yet: try again shortly
+      if (e.type === 'unavailable-id' && tries++ < 20) { peer.destroy(); setTimeout(hostStart, 2500); }
+    });
+  }
+
+  function guestStart() {
+    toast('LOOKING FOR THE SCREEN…');
+    peer = new peerjs.Peer({ debug: 0 });
+    const connect = () => {
+      if (peer.destroyed || peer.disconnected) return;
+      host = peer.connect(ID(room), { serialization: 'json', reliable: true });
+      host.on('open', () => { toast('CONNECTED TO THE SCREEN'); });
+      host.on('data', (m) => { if (m && typeof m === 'object') receive(m); });
+      host.on('close', () => { host = null; toast('LOST THE SCREEN · RECONNECTING'); setTimeout(connect, 2000); });
+    };
+    peer.on('open', connect);
+    peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+    peer.on('error', (e) => { if (e.type === 'peer-unavailable') setTimeout(connect, 2000); });
+  }
+
+  const post = throttled((msg) => {
+    if (guest) { if (host && host.open) host.send(msg); }
+    else conns.forEach((c) => { if (c.open) c.send(msg); });
+  });
+
   return {
-    send(msg) {
-      if (!ok) return;
-      // the knob moving: at most ~30 messages a second, always ending on the latest
-      if (Object.keys(msg).every((k) => k === 't' || k === 'drag')) {
-        pendingT = msg;
-        if (!tTimer) tTimer = setTimeout(() => { tTimer = 0; post(pendingT); }, 33);
-        return;
-      }
-      post(msg);
-    },
+    guest, room, url,
+    start() { if (ready()) (guest ? guestStart : hostStart)(); },
+    send: post,
+    get sliders() { return conns.size; },
   };
 })();
 
+// the QR code for Link.url, black on cream, drawn once
+const QR = (() => {
+  let cv = null;
+  return () => {
+    if (cv || typeof qrcode === 'undefined') return cv;
+    const q = qrcode(0, 'M');
+    q.addData(Link.url);
+    q.make();
+    const n = q.getModuleCount(), m = 3, px = 8;
+    cv = document.createElement('canvas');
+    cv.width = cv.height = (n + 2 * m) * px;
+    const c = cv.getContext('2d');
+    c.fillStyle = CREAM;
+    c.fillRect(0, 0, cv.width, cv.height);
+    c.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) c.fillRect((k + m) * px, (r + m) * px, px, px);
+    return cv;
+  };
+})();
+
+function drawQR(c, x, y, size, alpha = 1) {
+  const q = QR();
+  if (!q || alpha <= 0) return;
+  c.save();
+  c.globalAlpha = alpha;
+  c.imageSmoothingEnabled = false;
+  c.drawImage(q, x, y, size, size);
+  c.restore();
+}
 
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('cosmic-scale-2') : null;
 const KEY = 'cosmic-scale-2';
@@ -1009,6 +1159,7 @@ function send(msg) {
   if (channel) channel.postMessage(msg);
   try { localStorage.setItem(KEY, JSON.stringify({ ...msg, n: Math.random() })); } catch (e) { /* storage blocked */ }
   Net.send(msg);
+  Link.send(msg);
 }
 function receive(msg) {
   if (!msg) return;
@@ -1044,7 +1195,7 @@ const tFromX = (x) => clamp((x - KX0) / (KX1 - KX0), 0, 1) * (N - 1);
 function svgX(e) {
   const pt = slider.createSVGPoint();
   pt.x = e.clientX; pt.y = e.clientY;
-  return pt.matrixTransform(slider.getScreenCTM().inverse()).x;
+  return pt.matrixTransform(sg.getScreenCTM().inverse()).x;
 }
 
 let grab = 0; // where on the knob it was picked up, so it doesn't jump under the finger
@@ -1122,6 +1273,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === '-' || e.key === '_') removeBiggest();
   else if (e.key === 'p' || e.key === 'P') savePostcard();
   else if (e.key === 'r' || e.key === 'R') restart();
+  else if (e.key === 'q' || e.key === 'Q') App.showQR = !App.showQR;
   else if (e.key === 'f' || e.key === 'F') {
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen?.().catch(() => {});
@@ -1134,19 +1286,25 @@ const GAP = 40; // between the two when both are on one page (Figma units)
 
 function layout() {
   const v = (location.hash || '').replace('#', '');
-  App.view = v === 'screen' || v === 'slider' ? v : 'both';
+  App.view = v === 'screen' || v === 'slider' ? v : Link.guest ? 'slider' : 'both';
+  if (App.view !== 'slider' && !App.loadingAll) { App.loadingAll = true; loadItems(); }
   document.body.classList.toggle('solo-screen', App.view === 'screen');
   document.body.classList.toggle('solo-slider', App.view === 'slider');
   const vw = window.innerWidth, vh = window.innerHeight;
   const dpr = window.devicePixelRatio || 1;
-  let s, sx = 0, sy = 0, lx = 0, ly = 0;
+  let s, sx = 0, sy = 0, lx = 0, ly = 0, lw, lh;
+  App.upright = false;
 
   if (App.view === 'screen') {
     s = Math.min(vw / SW, vh / SH);
     sx = (vw - SW * s) / 2; sy = (vh - SH * s) / 2;
   } else if (App.view === 'slider') {
-    s = Math.min(vw / SLW, vh / SLH);
-    lx = (vw - SLW * s) / 2; ly = (vh - SLH * s) / 2;
+    // a phone held upright: the slider turns to run from the bottom (small) to the top (big)
+    App.upright = vh > vw * 1.15;
+    const [w, h] = App.upright ? [SLH, SLW] : [SLW, SLH];
+    s = Math.min(vw / w, vh / h);
+    lw = w * s; lh = h * s;
+    lx = (vw - lw) / 2; ly = (vh - lh) / 2;
   } else {
     const m = 16;
     s = Math.min((vw - 2 * m) / SW, (vh - 2 * m) / (SH + GAP + SLH));
@@ -1158,7 +1316,13 @@ function layout() {
   canvas.style.display = App.view === 'slider' ? 'none' : 'block';
   slider.style.display = App.view === 'screen' ? 'none' : 'block';
   Object.assign(canvas.style, { left: sx + 'px', top: sy + 'px', width: SW * s + 'px', height: SH * s + 'px' });
-  Object.assign(slider.style, { left: lx + 'px', top: ly + 'px', width: SLW * s + 'px', height: SLH * s + 'px' });
+  Object.assign(slider.style, { left: lx + 'px', top: ly + 'px', width: (lw || SLW * s) + 'px', height: (lh || SLH * s) + 'px' });
+  slider.setAttribute('viewBox', App.upright ? `0 0 ${SLH} ${SLW}` : `0 0 ${SLW} ${SLH}`);
+  if (App.upright) sg.setAttribute('transform', `translate(0 ${SLW}) rotate(-90)`); else sg.removeAttribute('transform');
+  slider.querySelectorAll('text').forEach((t) => {
+    if (App.upright) t.setAttribute('transform', `rotate(90 ${t.getAttribute('x')} ${t.getAttribute('y')})`);
+    else t.removeAttribute('transform');
+  });
   App.k = Math.min(2, s * dpr);
   const cw = Math.round(SW * App.k), ch = Math.round(SH * App.k);
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
@@ -1184,12 +1348,12 @@ async function init() {
     Promise.all([document.fonts.load(font(93)), document.fonts.load(font(19))]),
     new Promise((r) => setTimeout(r, 2500)),
   ]).catch(() => {});
-  loadItems();
   loadImage((window.ASSET_DATA && window.ASSET_DATA.logo) || 'assets/cern-logo.svg').then((im) => { assets.logo = im; });
   layout();
   enterIntro(performance.now());
   App.ready = true;
   App.inbox.splice(0).forEach(receive);
+  Link.start();
   requestAnimationFrame(frame);
 }
 

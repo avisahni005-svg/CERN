@@ -18,8 +18,8 @@ images = {f[:-4]: 'data:image/jpeg;base64,' + b64('images/' + f)
 data = 'window.IMAGE_DATA = ' + json.dumps(images, indent=0) + ';\n'
 data += 'window.ASSET_DATA = ' + json.dumps({'logo': 'data:image/svg+xml;base64,' + b64('assets/cern-logo.svg')}) + ';\n'
 inline = lambda name: '<script>\n' + read(name) + '\n</script>'
-html = html.replace('<script src="data.js"></script>', '<script>' + data + '</script>\n' + inline('data.js'))
-html = html.replace('<script src="app.js"></script>', inline('app.js'))
+html = html.replace('<script src="data.js"></script>', '<script>' + data + '</script>\n<script src="data.js"></script>')
+html = re.sub(r'<script src="([^"]+)"></script>', lambda m: inline(m.group(1)), html)
 
 os.makedirs(os.path.join(here, 'dist'), exist_ok=True)
 out = os.path.join(here, 'dist', 'cosmic-scale.html')
