@@ -1,1 +1,4 @@
 node_modules/
+# licensed font, and the single-file build that embeds it
+cosmic/fonts/
+cosmic/dist/

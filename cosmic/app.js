@@ -1,0 +1,993 @@
+// Cosmic Scale: a start screen, then a screen + slider (Figma "Start.1–3", "Screen 1.x", "Slider").
+//
+// Start:  "LOOK WITHIN TO GO BEYOND" rolls in ticker-tape style (Start.1), the two halves move apart to
+//         the red dots (Start.2), then two rings draw in around "Tap to Start" (Start.3). A tap anywhere,
+//         on the screen or the slider, starts.
+// Screen: the object under the slider knob fills the top; between two objects the next one grows out of
+//         the centre of the current one in halftone dots. + puts that object on the screen, − takes the
+//         biggest one away again (7 at most). They are laid out like the poster: smallest first, in rows
+//         that hold more, smaller pictures the further down they go.
+//
+// Views:  index.html          both, stacked
+//         index.html#screen   only the screen (e.g. on a monitor)
+//         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
+// Keys:   ← → step · + add · − remove the biggest · P save a picture · R back to the start · F fullscreen
+
+'use strict';
+
+const SW = 1680, SH = 1289;   // screen (Figma "Screen 1.x", landscape)
+const SLW = 1680, SLH = 213;  // slider (Figma "Slider")
+const BG = [0, 0, 0];
+const CREAM = '#faf9ed';
+const RED = '#ff0000';
+const FONT = '"Akkurat Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace';
+const IMAGE_DIR = 'images/';
+const MAX_ITEMS = 7;
+const ASPECT = 1540 / 819;    // every picture on the screen has the shape of the big one in Screen 1.1
+const MOVE = 0.85;            // seconds for a picture to move to its new place
+const PRINT_SCALE = 2;
+
+const font = (px) => `${px}px ${FONT}`;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = (p) => p * p * (3 - 2 * p);
+const easeIO = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const smooth = (a, b, x) => ease(clamp((x - a) / (b - a), 0, 1));
+const mix = (a, b, k) => a + (b - a) * k;
+const mixRect = (a, b, k) => a.map((v, i) => mix(v, b[i], k));
+const hash = (x, y) => {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+};
+
+/* ---------- the objects ---------- */
+
+function parseSize(s) {
+  const m = s.match(/^([\d.]+) × 10\^(-?\d+)$/);
+  return m ? parseFloat(m[1]) * Math.pow(10, +m[2]) : parseFloat(s.replace(/,/g, ''));
+}
+const ITEMS = ITEM_DATA.map(([slug, name, size], i) => {
+  const value = parseSize(size);
+  return { i, slug, name: name.toUpperCase(), size, value, log: Math.log10(value) };
+});
+const N = ITEMS.length;
+const BY_SLUG = new Map(ITEMS.map((it) => [it.slug, it]));
+
+/* ---------- layout (Figma coordinates) ---------- */
+
+// Screen 1.1: nothing added yet, the object fills the screen
+const FULL = {
+  img: [66, 136, 1540, 819],
+  title: [92, 966], titleBox: { w: 870, h: SH - 966 - 20 }, titlePx: 93,
+  desc: [1044, 974], descW: 526,
+  dots: [[71.5, 983.5], [1015.5, 983.5], [1600.5, 983.5]],
+};
+// with things added: poster layout, inside this area
+const AREA = { x: 66, y: 136, w: 1540, bottom: 1258 };
+const HERO = { frac: 0.6, titlePx: 64 };          // the slider's object: first row, title + text to its right
+const ROW_GAP = 30, COL_GAP = 26;
+const LABEL_PX = { 2: 31, 3: 22, 4: 17, 5: 14 };  // titles of the added objects, by how many share the row
+const TITLE_LH = 88 / 93;
+const DESC = { px: 19, lh: 23 };
+
+// start screens
+const START = {
+  px: 46.5, baseline: 648,
+  left: 97, right: 1572,                 // Start.2: where "LOOK WITHIN" starts and "TO GO BEYOND" ends
+  dots: [[70.5, 617], [1600.5, 617]],
+  ring: { x: 840, y: 645, r: [208.5, 142.5] },
+  tap: { px: 19, lh: 23, text: 'Tap to Start' },
+};
+
+/* ---------- state ---------- */
+
+const App = {
+  view: 'both',
+  phase: 'intro',  // intro → leaving → main
+  introT0: 0, leaveT0: 0, mainT0: 0,
+  tTarget: 14,     // platelet, as in the design
+  tShown: 14,
+  dragging: false,
+  pinned: [],      // slugs of the added objects, smallest first
+  layoutKey: null,
+  hero: { from: FULL.img, to: FULL.img, cur: FULL.img, t0: 0, layout: null, textKey: null, title: null, desc: null, dots: [] },
+  tiles: new Map(),
+  intro: null,
+  k: 1,
+  pixelsOk: true,
+};
+
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const slider = document.getElementById('slider');
+const knob = document.getElementById('knob');
+const btn = { add: document.getElementById('add'), remove: document.getElementById('remove'), print: document.getElementById('print') };
+
+/* ---------- images ---------- */
+
+function loadImage(src) {
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = () => resolve(null);
+    im.src = src;
+  });
+}
+
+function cover(w, h, aspect) {
+  if (w / h > aspect) { const sw = h * aspect; return [(w - sw) / 2, 0, sw, h]; }
+  const sh = w / aspect;
+  return [0, (h - sh) / 2, w, sh];
+}
+
+function loadItems() {
+  const order = ITEMS.slice().sort((a, b) => Math.abs(a.i - App.tTarget) - Math.abs(b.i - App.tTarget));
+  order.forEach((item) => {
+    const src = (window.IMAGE_DATA && window.IMAGE_DATA[item.slug]) || IMAGE_DIR + item.slug + '.jpg';
+    loadImage(src).then((im) => { if (im) item.img = im; });
+  });
+}
+
+// object-fit: cover crop of an item's photo for a frame of this shape (cached per shape)
+function cropOf(item, aspect) {
+  item.crops = item.crops || {};
+  const key = aspect.toFixed(3);
+  if (!item.crops[key]) item.crops[key] = cover(item.img.naturalWidth || item.img.width, item.img.naturalHeight || item.img.height, aspect);
+  return item.crops[key];
+}
+
+function drawItemImage(c, item, x, y, w, h) {
+  if (w < 0.5 || h < 0.5) return;
+  if (item.img) c.drawImage(item.img, ...cropOf(item, w / h), x, y, w, h);
+  else { c.fillStyle = 'rgba(250,249,237,0.06)'; c.fillRect(x, y, w, h); }
+}
+
+// plain black, for the picture to grow out of when the screen first appears
+const VOID = (() => {
+  const cv = document.createElement('canvas');
+  cv.width = 32; cv.height = 17;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#000';
+  c.fillRect(0, 0, 32, 17);
+  return { img: cv };
+})();
+
+/* ---------- text ---------- */
+
+const baselines = {};
+// distance from the top of a line box to its baseline, the way CSS and Figma centre glyphs in a line height
+function baseline(c, px, lh) {
+  const key = px + '/' + lh;
+  if (!(key in baselines)) {
+    c.font = font(px);
+    const m = c.measureText('Hg');
+    const a = m.fontBoundingBoxAscent ?? px * 0.8, d = m.fontBoundingBoxDescent ?? px * 0.2;
+    baselines[key] = (lh - (a + d)) / 2 + a;
+  }
+  return baselines[key];
+}
+function capHeight(c, px) {
+  c.font = font(px);
+  return c.measureText('H').actualBoundingBoxAscent || px * 0.7;
+}
+
+function wrap(c, text, maxW) {
+  const lines = [];
+  text.split('\n').forEach((para) => {
+    let line = '';
+    para.split(' ').forEach((w) => {
+      const test = line ? line + ' ' + w : w;
+      if (line && c.measureText(test).width > maxW) { lines.push(line); line = w; } else line = test;
+    });
+    lines.push(line);
+  });
+  return lines;
+}
+
+/* Text is laid out as character cells (it's a monospace face), so a change can roll each character
+   through other letters before it lands, sweeping left to right like ticker tape. */
+
+const TITLE_SPEED = { c: 0.032, r: 0.075 }; // seconds of sweep per column / per row
+const DESC_SPEED = { c: 0.011, r: 0.03 };
+const LABEL_SPEED = { c: 0.022, r: 0.05 };
+const OUT_SPEED = { c: 0.012, r: 0.03 };
+const ROLL = 0.26;                          // how long each character rolls before it lands
+
+function pushCells(c, cells, str, x, y, px, r, c0) {
+  c.font = font(px);
+  for (let k = 0; k < str.length; k++) {
+    cells.push({ ch: str[k], x: x + c.measureText(str.slice(0, k)).width, y, px, r, c: c0 + k });
+  }
+  return x + c.measureText(str).width;
+}
+
+// "1.6 × 10^-9" + " NM", the exponent raised and smaller
+function sizeCells(c, cells, str, x, y, px, r) {
+  const m = str.match(/^(.*10)\^(-?\d+)$/);
+  if (!m) { pushCells(c, cells, str + ' NM', x, y, px, r, 0); return; }
+  let cx = pushCells(c, cells, m[1], x, y, px, r, 0);
+  const e = m[2].replace('-', '−');
+  cx = pushCells(c, cells, e, cx + px * 0.04, y - px * 0.36, px * 0.58, r, m[1].length);
+  pushCells(c, cells, ' NM', cx, y, px, r, m[1].length + e.length);
+}
+
+function sizeWidth(c, str, px) {
+  const cells = [];
+  sizeCells(c, cells, str, 0, 0, px, 0);
+  const last = cells[cells.length - 1];
+  c.font = font(last.px);
+  return last.x + c.measureText(last.ch).width;
+}
+
+// name, then size; the largest size up to maxPx that keeps it inside the box
+function titleCells(c, item, x, y, box, maxPx) {
+  for (let px = maxPx; px >= 8; px -= px > 20 ? 1 : 0.5) {
+    const lh = px * TITLE_LH;
+    c.font = font(px);
+    const lines = wrap(c, TITLE_LINES[item.slug] || item.name, box.w);
+    c.font = font(px);
+    const wide = lines.some((l) => c.measureText(l).width > box.w) || sizeWidth(c, item.size, px) > box.w;
+    if (wide || (lines.length + 1) * lh > box.h) continue;
+    const bl = baseline(c, px, lh);
+    const cells = [];
+    lines.forEach((l, r) => pushCells(c, cells, l, x, y + r * lh + bl, px, r, 0));
+    sizeCells(c, cells, item.size, x, y + lines.length * lh + bl, px, lines.length);
+    return { cells, px, lh, h: (lines.length + 1) * lh, capTop: y + bl - capHeight(c, px) };
+  }
+  return { cells: [], px: 8, lh: 8, h: 0, capTop: y };
+}
+
+function descCells(c, item, x, y, w) {
+  const text = DESCRIPTIONS[item.slug] || '';
+  const bl = baseline(c, DESC.px, DESC.lh);
+  c.font = font(DESC.px);
+  const cells = [];
+  const lines = wrap(c, text, w);
+  lines.forEach((l, r) => pushCells(c, cells, l, x, y + r * DESC.lh + bl, DESC.px, r, 0));
+  return { cells, h: lines.length * DESC.lh };
+}
+
+function drawCell(c, cell, ch) {
+  if (ch === ' ') return;
+  if (c._px !== cell.px) { c.font = font(cell.px); c._px = cell.px; }
+  c.fillText(ch, cell.x, cell.y);
+}
+
+function drawCells(c, cells, color) {
+  c.textAlign = 'left';
+  c.textBaseline = 'alphabetic';
+  c.fillStyle = color;
+  c._px = null;
+  cells.forEach((cell) => drawCell(c, cell, cell.ch));
+}
+
+const SETS = {
+  upper: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+  lower: 'abcdefghijklmnopqrstuvwxyz',
+  digit: '0123456789',
+  other: '+-=×/#%*<>.,:',
+};
+function rollChar(base, key, now, seed) {
+  const set = /[A-Z]/.test(base) ? SETS.upper : /[a-z]/.test(base) ? SETS.lower : /\d/.test(base) ? SETS.digit : SETS.other;
+  return set[Math.floor(hash(key + seed, Math.floor(now / 55)) * set.length)];
+}
+
+// a tape rolls the characters of `from` over into those of `to`, starting `delay` seconds from now
+function makeTape(to, from, speed, now = performance.now(), delay = 0) {
+  const tape = { to, from: from || [], speed, seed: (Math.random() * 1e6) | 0, t0: now + delay * 1000, end: 0 };
+  const key = (cell) => cell.r * 1000 + cell.c;
+  tape.toMap = new Map(to.map((cell) => [key(cell), cell]));
+  tape.delay = (cell) => 0.05 + cell.c * speed.c + cell.r * speed.r + hash(key(cell), tape.seed) * 0.12;
+  tape.key = key;
+  [...to, ...tape.from].forEach((cell) => { tape.end = Math.max(tape.end, tape.delay(cell)); });
+  return tape;
+}
+
+// draw a tape at time now: old characters, rolling ones, then the new ones, column by column
+function drawTape(c, tape, now, color, settled) {
+  if (!tape) return;
+  if (settled) { drawCells(c, tape.to, color); return; }
+  const el = (now - tape.t0) / 1000;
+  c.textAlign = 'left';
+  c.textBaseline = 'alphabetic';
+  c.fillStyle = color;
+  c._px = null;
+  const fromMap = new Map();
+  tape.from.forEach((cell) => {
+    const k = tape.key(cell), d = tape.delay(cell);
+    fromMap.set(k, cell);
+    if (el < d - ROLL) drawCell(c, cell, cell.ch);
+    else if (el < d && !tape.toMap.has(k) && cell.ch !== ' ') drawCell(c, cell, rollChar(cell.ch, k, now, tape.seed));
+  });
+  tape.to.forEach((cell) => {
+    const k = tape.key(cell), d = tape.delay(cell);
+    if (el >= d) drawCell(c, cell, cell.ch);
+    else if (el >= d - ROLL) {
+      const old = fromMap.get(k);
+      const base = cell.ch !== ' ' ? cell.ch : old ? old.ch : ' ';
+      if (base !== ' ') drawCell(c, cell, rollChar(base, k, now, tape.seed));
+    }
+  });
+}
+
+const tapeDone = (tape, now) => !tape || (now - tape.t0) / 1000 > tape.end + 0.02;
+
+function drawDot(c, x, y, r = 5.5) {
+  c.fillStyle = RED;
+  c.beginPath();
+  c.arc(x, y, r, 0, Math.PI * 2);
+  c.fill();
+}
+
+/* ---------- the ruler across the top ---------- */
+
+// a thin axis, a tick at every power of ten, a longer one with its label every five, a tiny tick at each
+// of the 55 objects, a brighter one at each object on the screen, and the red marker at the slider's object
+const TL = {
+  x0: 66, x1: 1610, y: 71.7, xAt: (L) => 212.99 + 36.655 * (L + 5), line: [60, 94],
+  axis: 'rgb(188,188,184)', decade: 'rgb(200,200,193)', major: 'rgb(192,192,186)', label: 'rgb(140,141,139)',
+  labelPx: 13, supPx: 8, labelBase: 60,
+};
+function drawTimeline(c, L, pinned) {
+  const y = TL.y;
+  c.fillStyle = TL.axis;
+  c.fillRect(TL.x0, y - 0.97, TL.x1 - TL.x0, 1.94);
+  for (let n = -9; n <= 33; n++) {
+    const x = TL.xAt(n);
+    if (x < TL.x0 || x > TL.x1) continue;
+    const major = n % 5 === 0;
+    c.fillStyle = major ? TL.major : TL.decade;
+    c.fillRect(x - 0.48, y + 1, 0.97, major ? 13.6 : 5.8);
+  }
+  c.fillStyle = TL.axis;
+  ITEMS.forEach((it) => c.fillRect(TL.xAt(it.log) - 0.48, y - 2.9, 0.97, 5.8));
+  c.fillStyle = CREAM;
+  pinned.forEach((it) => c.fillRect(TL.xAt(it.log) - 1, y - 9, 2, 18));
+
+  c.fillStyle = TL.label;
+  c.textBaseline = 'alphabetic';
+  c.textAlign = 'left';
+  for (let n = -5; n <= 30; n += 5) {
+    const e = String(n).replace('-', '−');
+    c.font = font(TL.labelPx);
+    const wBase = c.measureText('10').width;
+    c.font = font(TL.supPx);
+    const wSup = c.measureText(e).width;
+    const x = TL.xAt(n) - (wBase + 1 + wSup) / 2;
+    c.font = font(TL.labelPx);
+    c.fillText('10', x, TL.labelBase);
+    c.font = font(TL.supPx);
+    c.fillText(e, x + wBase + 1, TL.labelBase - TL.labelPx * 0.42);
+  }
+
+  const x = clamp(TL.xAt(L), TL.x0, TL.x1);
+  c.fillStyle = RED;
+  c.fillRect(x - 1, TL.line[0], 2, TL.line[1] - TL.line[0]);
+}
+
+/* ---------- halftone merge between two objects ---------- */
+
+const mk = () => { const c = document.createElement('canvas'); return { c, x: c.getContext('2d', { willReadFrequently: true }) }; };
+const buf = { a: mk(), b: mk(), full: mk() };
+
+// A fills the frame, B grows out of its centre; both break into dots that merge, sharpening at the ends
+function merge(c, A, B, p, fx, fy, fw, fh, k) {
+  const pw = Math.max(1, Math.round(fw * k)), ph = Math.max(1, Math.round(fh * k));
+  const maxBlock = Math.max(6, pw / 20);
+  const b = 2 + (maxBlock - 2) * Math.pow(Math.sin(Math.PI * p), 1.2);
+  const cols = Math.max(1, Math.round(pw / b)), rows = Math.max(1, Math.round(ph / b));
+  [buf.a, buf.b].forEach((s) => { if (s.c.width !== cols || s.c.height !== rows) { s.c.width = cols; s.c.height = rows; } });
+
+  const s = Math.max(0.002, ease(p));
+  buf.a.x.drawImage(A.img, ...cropOf(A, fw / fh), 0, 0, cols, rows);
+  buf.b.x.clearRect(0, 0, cols, rows);
+  const bw = cols * s, bh = rows * s;
+  buf.b.x.drawImage(B.img, ...cropOf(B, fw / fh), (cols - bw) / 2, (rows - bh) / 2, bw, bh);
+  const da = buf.a.x.getImageData(0, 0, cols, rows).data;
+  const db = buf.b.x.getImageData(0, 0, cols, rows).data;
+  const o = new Uint8ClampedArray(cols * rows * 4);
+
+  const hx = cols / 2, hy = rows / 2;
+  const rag = 0.4 * (1 - p);   // how ragged B's growing edge is
+  const fill = 0.25 + p * 1.5; // how much of B's area has merged in so far
+  for (let y = 0; y < rows; y++) {
+    const ny = Math.floor(((y + 0.5) / rows) * 60);
+    const dy = Math.abs(y + 0.5 - hy) / (hy * s);
+    for (let x = 0; x < cols; x++) {
+      const i = (y * cols + x) * 4;
+      const nx = Math.floor(((x + 0.5) / cols) * 76); // noise on a fixed grid, so the pattern holds still
+      const d = Math.max(Math.abs(x + 0.5 - hx) / (hx * s), dy);
+      const useB = db[i + 3] > 128 && d < 1.0001 - rag * hash(nx, ny) && hash(ny + 911, nx + 37) < fill;
+      const src = useB ? db : da;
+      o[i] = src[i]; o[i + 1] = src[i + 1]; o[i + 2] = src[i + 2]; o[i + 3] = 255;
+    }
+  }
+  halftone(c, o, cols, rows, pw / cols, ph / rows, pw, ph, fx, fy, fw, fh);
+}
+
+// each cell becomes a round dot of its colour on the black of the screen, brighter = bigger.
+// Only while cells are a couple of pixels wide does a pixel layer underneath keep the picture solid.
+function halftone(c, cells, cols, rows, bx, by, pw, ph, fx, fy, fw, fh) {
+  const n = cols * rows;
+  const cell = Math.min(bx, by);
+  const maxR = Math.max(0.5, cell / 2 - 0.3);
+  const rad = new Float32Array(n);
+  for (let q = 0; q < n; q++) {
+    const j = q * 4;
+    const lum = (cells[j] * 0.299 + cells[j + 1] * 0.587 + cells[j + 2] * 0.114) / 255;
+    rad[q] = Math.min(maxR, cell * 0.5 * (0.8 + 0.22 * lum));
+  }
+  const under = 1 - smooth(2, 4.5, cell);
+  const f = buf.full;
+  if (f.c.width !== pw || f.c.height !== ph) { f.c.width = pw; f.c.height = ph; f.img = null; }
+  if (!f.img) f.img = f.x.createImageData(pw, ph);
+  const o = f.img.data;
+  const [cr, cg, cb] = BG;
+  for (let py = 0; py < ph; py++) {
+    const cy = Math.min(rows - 1, (py / by) | 0);
+    const dy = py + 0.5 - (cy + 0.5) * by;
+    const row = cy * cols;
+    for (let px = 0; px < pw; px++) {
+      const cx = Math.min(cols - 1, (px / bx) | 0);
+      const dx = px + 0.5 - (cx + 0.5) * bx;
+      const q = row + cx;
+      const cov = clamp(rad[q] - Math.sqrt(dx * dx + dy * dy) + 0.5, 0, 1);
+      const m = cov + under * (1 - cov);
+      const j = q * 4, i = (py * pw + px) * 4;
+      o[i] = cr + (cells[j] - cr) * m; o[i + 1] = cg + (cells[j + 1] - cg) * m; o[i + 2] = cb + (cells[j + 2] - cb) * m; o[i + 3] = 255;
+    }
+  }
+  f.x.putImageData(f.img, 0, 0);
+  c.drawImage(f.c, fx, fy, fw, fh);
+}
+
+// one picture changing into another; falls back to a crossfade where pixels can't be read (file://)
+function drawMerge(c, A, B, p, rect, k) {
+  const [x, y, w, h] = rect;
+  if (p < 0.015) { drawItemImage(c, A, x, y, w, h); return; }
+  if (p > 0.985) { drawItemImage(c, B, x, y, w, h); return; }
+  if (A.img && B.img && App.pixelsOk) {
+    try { merge(c, A, B, p, x, y, w, h, Math.min(k, 1)); return; }
+    catch (e) { App.pixelsOk = false; }
+  }
+  drawItemImage(c, A, x, y, w, h);
+  c.globalAlpha = ease(p);
+  drawItemImage(c, B, x, y, w, h);
+  c.globalAlpha = 1;
+}
+
+/* ---------- layout of the main screen ---------- */
+
+// Nothing added: Screen 1.1. Otherwise, like the poster: the slider's object first, on a row of its own
+// with its title and text to the right; then the added objects, smallest first, 2 to a row, then 3, then 4,
+// each picture with its title to its right. Everything shrinks together if it would run off the bottom.
+function computeLayout(c, n) {
+  if (n === 0) return { mode: 'full', hero: { img: FULL.img }, tiles: [] };
+  const build = (s) => {
+    const heroW = AREA.w * HERO.frac * s, heroH = heroW / ASPECT;
+    const hero = { img: [AREA.x, AREA.y, heroW, heroH] };
+    const tiles = [];
+    let y = AREA.y + heroH + ROW_GAP;
+    let i = 0;
+    for (let k = 2; i < n; k++) {
+      const cellW = (AREA.w - (k - 1) * COL_GAP) / k;
+      const px = LABEL_PX[k] || 12;
+      const labelW = px * 0.6 * 12 + 36;     // room for "5,000,000 NM"
+      const imgW = (cellW - labelW) * s, imgH = imgW / ASPECT;
+      for (let j = 0; j < k && i < n; j++, i++) {
+        const x = AREA.x + j * (cellW + COL_GAP);
+        tiles.push({ img: [x, y, imgW, imgH], right: x + cellW, px });
+      }
+      y += imgH + ROW_GAP;
+    }
+    return { mode: 'poster', hero, tiles, h: y - ROW_GAP - AREA.y };
+  };
+  const avail = AREA.bottom - AREA.y;
+  let L = build(1);
+  if (L.h > avail) {
+    let lo = 0.3, hi = 1;
+    for (let q = 0; q < 24; q++) { const m = (lo + hi) / 2; if (build(m).h > avail) hi = m; else lo = m; }
+    L = build(lo);
+  }
+  return L;
+}
+
+// title (and, for the slider's object, its text) beside a picture, with a red dot before the title
+function sideLabel(c, item, geo, maxPx, withDesc) {
+  const [x, y, , h] = geo.img;
+  const r = maxPx >= 31 ? 5.5 : Math.max(2.5, maxPx * 0.18);
+  const dotX = x + geo.img[2] + Math.max(12, maxPx * 0.45);
+  const tx = dotX + 2 * r + 6 + maxPx * 0.12;
+  const right = geo.right - (withDesc ? 26 : 0);
+  let desc = null, descH = 0;
+  const descW = Math.min(526, right - tx);
+  if (withDesc) descH = descCells(c, item, tx, 0, descW).h;
+  const title = titleCells(c, item, tx, y, { w: right - tx, h: withDesc ? h - descH - 34 : h }, maxPx);
+  if (withDesc) desc = descCells(c, item, tx, y + title.h + 34, descW);
+  const dy = title.capTop + r;
+  const dots = [[dotX + r, dy, r]];
+  if (withDesc) dots.push([geo.right - 5.5, dy, 5.5]);
+  return { title: title.cells, desc: desc ? desc.cells : [], dots };
+}
+
+function heroText(c, item, L) {
+  if (L.mode === 'full') {
+    return {
+      title: titleCells(c, item, ...FULL.title, FULL.titleBox, FULL.titlePx).cells,
+      desc: descCells(c, item, ...FULL.desc, FULL.descW).cells,
+      dots: FULL.dots.map(([x, y]) => [x, y, 5.5]),
+    };
+  }
+  return sideLabel(c, item, { img: L.hero.img, right: AREA.x + AREA.w }, HERO.titlePx, true);
+}
+
+/* ---------- the things on the screen: update, then draw ---------- */
+
+function moveTo(o, rect, now) {
+  o.from = o.cur;
+  o.to = rect;
+  o.t0 = now;
+}
+function stepRect(o, now) {
+  const p = easeIO(clamp((now - o.t0) / 1000 / MOVE, 0, 1));
+  o.cur = mixRect(o.from, o.to, p);
+  return p;
+}
+
+function relayout(now) {
+  const n = App.pinned.length;
+  const L = computeLayout(ctx, n);
+  App.layout = L;
+  const hero = App.hero;
+  moveTo(hero, L.hero.img, now);
+
+  App.pinned.forEach((slug, idx) => {
+    const item = BY_SLUG.get(slug);
+    const geo = L.tiles[idx];
+    const label = sideLabel(ctx, item, geo, geo.px, false);
+    let t = App.tiles.get(slug);
+    if (!t || t.out) {
+      // new (or coming back): flies out of the big picture, then its title rolls in
+      const start = t ? t.cur : hero.cur;
+      t = { item, cur: start, ref: geo.img };
+      t.tape = makeTape(label.title, [], LABEL_SPEED, now, MOVE * 0.7);
+      t.dotsAt = now + MOVE * 700;
+      App.tiles.set(slug, t);
+    } else {
+      t.tape = makeTape(label.title, [], LABEL_SPEED, -1e9);
+    }
+    t.ref = geo.img;
+    t.dots = label.dots;
+    t.out = false;
+    moveTo(t, geo.img, now);
+  });
+
+  App.tiles.forEach((t, slug) => {
+    if (App.pinned.includes(slug) || t.out) return;
+    // taken away: the title rolls out and the picture closes up into its centre
+    t.out = true;
+    t.tape = makeTape([], t.tape.to, OUT_SPEED, now);
+    const [x, y, w, h] = t.cur;
+    moveTo(t, [x + w / 2, y + h / 2, 0, 0], now);
+  });
+}
+
+function heroItemIndex() { return clamp(Math.round(App.tShown), 0, N - 1); }
+
+function update(now, dt) {
+  const rate = App.dragging ? 16 : 6;
+  const d = App.tTarget - App.tShown;
+  App.tShown = Math.abs(d) < 0.0008 ? App.tTarget : App.tShown + d * (1 - Math.exp(-dt * rate));
+
+  if (App.phase === 'leaving' && now - App.leaveT0 > LEAVE * 1000) enterMain(now);
+  if (App.phase !== 'main') return;
+
+  const key = App.pinned.join(',');
+  if (key !== App.layoutKey) { App.layoutKey = key; relayout(now); }
+
+  const hero = App.hero;
+  stepRect(hero, now);
+  // the slider's object's title and text: roll over when the object or the layout changes
+  const item = ITEMS[heroItemIndex()];
+  const textKey = item.slug + '|' + App.layoutKey;
+  if (textKey !== hero.textKey) {
+    const tx = heroText(ctx, item, App.layout);
+    const first = !hero.textKey;
+    const delay = first ? Math.max(0, 0.5 - (now - App.mainT0) / 1000) : 0;
+    hero.title = makeTape(tx.title, hero.title && hero.title.to, TITLE_SPEED, now, delay);
+    hero.desc = makeTape(tx.desc, hero.desc && hero.desc.to, DESC_SPEED, now, delay + (first ? 0.3 : 0));
+    hero.dots = tx.dots;
+    hero.textKey = textKey;
+  }
+
+  App.tiles.forEach((t, slug) => {
+    const p = stepRect(t, now);
+    if (t.out && p >= 1 && tapeDone(t.tape, now)) App.tiles.delete(slug);
+  });
+}
+
+function drawScreen(c, k, now, settled = false) {
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.fillStyle = `rgb(${BG})`;
+  c.fillRect(0, 0, SW, SH);
+  if (App.phase !== 'main') { drawStart(c, now); return; }
+
+  const hero = App.hero;
+  const since = settled ? 1e9 : (now - App.mainT0) / 1000;
+  const t = settled ? Math.round(App.tTarget) : clamp(App.tShown, 0, N - 1);
+  const i = Math.min(N - 1, Math.floor(t)), p = i === N - 1 ? 0 : t - i;
+  const A = ITEMS[i], B = ITEMS[Math.min(N - 1, i + 1)];
+  const rect = settled ? hero.to : hero.cur;
+
+  c.globalAlpha = smooth(0, 0.9, since);
+  drawTimeline(c, mix(A.log, B.log, p), App.pinned.map((s) => BY_SLUG.get(s)));
+  c.globalAlpha = 1;
+
+  // the picture: on first showing it grows out of the black, then it follows the slider
+  const reveal = since / 1.5;
+  if (reveal < 1) drawMerge(c, VOID, A, ease(clamp(reveal, 0, 1)), rect, k);
+  else drawMerge(c, A, B, p, rect, k);
+
+  c.globalAlpha = smooth(0.2, 0.7, since);
+  hero.dots.forEach(([x, y, r]) => drawDot(c, x, y, r));
+  c.globalAlpha = 1;
+  drawTape(c, hero.title, now, CREAM, settled);
+  drawTape(c, hero.desc, now, RED, settled);
+
+  // the added objects
+  App.tiles.forEach((tile) => {
+    if (settled && tile.out) return;
+    const cur = settled ? tile.to : tile.cur;
+    const [x, y, w, h] = cur;
+    drawItemImage(c, tile.item, x, y, w, h);
+    // the title moves and scales with its picture
+    const [rx, ry, rw, rh] = tile.ref;
+    c.save();
+    c.translate(x, y);
+    c.scale(w / rw, h / rh);
+    c.translate(-rx, -ry);
+    if (!tile.out && (settled || now >= tile.dotsAt)) tile.dots.forEach(([dx, dy, r]) => drawDot(c, dx, dy, r));
+    drawTape(c, tile.tape, now, CREAM, settled);
+    c.restore();
+  });
+}
+
+/* ---------- start screens ---------- */
+
+const INTRO = { text: 0.5, split: 2.7, splitDur: 1.3, rings: 4.05, ringDur: 0.9, tap: 4.7 };
+const LEAVE = 0.9;
+
+function buildIntro(now) {
+  const c = ctx;
+  const { px, baseline: by } = START;
+  const A = [], B = [];
+  pushCells(c, A, 'LOOK WITHIN', 0, by, px, 0, 0);
+  pushCells(c, B, 'TO GO BEYOND', 0, by, px, 0, 12);
+  c.font = font(px);
+  const wA = c.measureText('LOOK WITHIN').width, wS = c.measureText(' ').width, wB = c.measureText('TO GO BEYOND').width;
+  const x0 = START.ring.x - (wA + wS + wB) / 2;
+  const T = START.tap;
+  c.font = font(T.px);
+  const tapCells = [];
+  pushCells(c, tapCells, T.text, START.ring.x - c.measureText(T.text).width / 2, START.ring.y - T.lh / 2 + baseline(c, T.px, T.lh), T.px, 0, 0);
+  const seed = (Math.random() * 1e6) | 0;
+  const tapeA = makeTape(A, [], TITLE_SPEED, now, INTRO.text);
+  const tapeB = makeTape(B, [], TITLE_SPEED, now, INTRO.text);
+  tapeA.seed = tapeB.seed = seed; // one sweep across both halves
+  return {
+    A: tapeA, B: tapeB, tap: makeTape(tapCells, [], LABEL_SPEED, now, INTRO.tap),
+    ax: [x0, START.left], bx: [x0 + wA + wS, START.right - wB],
+  };
+}
+
+function enterIntro(now) {
+  App.phase = 'intro';
+  App.introT0 = now;
+  App.intro = buildIntro(now);
+  App.pinned = [];
+  App.tiles.clear();
+  App.layoutKey = null;
+  App.layout = computeLayout(ctx, 0);
+  Object.assign(App.hero, { from: FULL.img, to: FULL.img, cur: FULL.img, textKey: null, title: null, desc: null, dots: [] });
+  updateButtons();
+}
+
+function leaveIntro(now) {
+  if (App.phase !== 'intro') return;
+  const I = App.intro;
+  App.phase = 'leaving';
+  App.leaveT0 = now;
+  I.leftAt = (now - App.introT0) / 1000;
+  I.A = makeTape([], I.A.to, OUT_SPEED, now);
+  I.B = makeTape([], I.B.to, OUT_SPEED, now);
+  I.tap = makeTape([], I.tap.to, OUT_SPEED, now);
+}
+
+function enterMain(now) {
+  App.phase = 'main';
+  App.mainT0 = now;
+  App.hero.textKey = null;
+  updateButtons();
+}
+
+function drawStart(c, now) {
+  const I = App.intro;
+  const leaving = App.phase === 'leaving';
+  const t = leaving ? I.leftAt : (now - App.introT0) / 1000;  // the start screen holds still once tapped
+  const out = leaving ? clamp((now - App.leaveT0) / 1000 / LEAVE, 0, 1) : 0;
+
+  // Start.1 → Start.2: the two halves move apart to the dots
+  const sp = easeIO(clamp((t - INTRO.split) / INTRO.splitDur, 0, 1));
+  c.globalAlpha = smooth(0, 0.5, t) * (1 - smooth(0.3, 1, out));
+  START.dots.forEach(([x, y]) => drawDot(c, x, y));
+  c.globalAlpha = 1;
+  [[I.A, I.ax], [I.B, I.bx]].forEach(([tape, xs]) => {
+    c.save();
+    c.translate(mix(xs[0], xs[1], sp), 0);
+    drawTape(c, tape, now, CREAM);
+    c.restore();
+  });
+
+  // Start.3: two rings draw in around "Tap to Start", then breathe; tapped, they open out and fade
+  const { x, y, r } = START.ring;
+  c.strokeStyle = CREAM;
+  c.lineWidth = 1;
+  r.forEach((R, j) => {
+    const p = easeIO(clamp((t - INTRO.rings - j * 0.25) / INTRO.ringDur, 0, 1));
+    if (p <= 0) return;
+    const breathe = leaving ? 0 : Math.sin((now / 1000 - App.introT0 / 1000 - INTRO.rings) * 1.6 - j * 0.9) * 3 * smooth(0, 1, t - INTRO.rings - 1);
+    const rr = (R + breathe) * (1 + 0.6 * easeIO(out) * (1 + j * 0.4));
+    c.globalAlpha = 1 - out;
+    c.beginPath();
+    c.arc(x, y, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+    c.stroke();
+  });
+  c.globalAlpha = 1;
+  drawTape(c, I.tap, now, RED);
+}
+
+/* ---------- actions ---------- */
+
+function addCurrent() {
+  if (App.phase !== 'main') return;
+  const item = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
+  if (App.pinned.includes(item.slug)) { toast(item.name + ' IS ALREADY ON THE SCREEN'); return; }
+  if (App.pinned.length >= MAX_ITEMS) { toast('SEVEN AT MOST · − TAKES THE BIGGEST AWAY'); return; }
+  setPinned([...App.pinned, item.slug]);
+  send({ pinned: App.pinned });
+}
+
+function removeBiggest() {
+  if (App.phase !== 'main' || !App.pinned.length) return;
+  setPinned(App.pinned.slice(0, -1)); // smallest first, so the biggest is last
+  send({ pinned: App.pinned });
+}
+
+function setPinned(list) {
+  const seen = new Set();
+  App.pinned = list.filter((s) => BY_SLUG.has(s) && !seen.has(s) && seen.add(s))
+    .sort((a, b) => BY_SLUG.get(a).i - BY_SLUG.get(b).i)
+    .slice(0, MAX_ITEMS);
+  updateButtons();
+}
+
+function updateButtons() {
+  const main = App.phase === 'main';
+  const item = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
+  btn.add.classList.toggle('off', !main || App.pinned.length >= MAX_ITEMS || App.pinned.includes(item.slug));
+  btn.remove.classList.toggle('off', !main || !App.pinned.length);
+  btn.print.classList.toggle('off', !main);
+}
+
+function start() {
+  if (App.phase !== 'intro') return;
+  leaveIntro(performance.now());
+  send({ phase: 'main' });
+}
+
+function restart() {
+  enterIntro(performance.now());
+  send({ phase: 'intro' });
+}
+
+let saving = false;
+function savePicture() {
+  if (saving || App.phase !== 'main') return;
+  saving = true;
+  btn.print.classList.add('off');
+  const done = () => { saving = false; updateButtons(); };
+  try {
+    const cv = document.createElement('canvas');
+    cv.width = SW * PRINT_SCALE;
+    cv.height = SH * PRINT_SCALE;
+    drawScreen(cv.getContext('2d'), PRINT_SCALE, performance.now(), true);
+    cv.toBlob((blob) => {
+      if (!blob) { toast('COULD NOT SAVE'); done(); return; }
+      const d = new Date(), z = (v) => String(v).padStart(2, '0');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `cosmic-scale-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      toast('SAVED');
+      done();
+    }, 'image/png');
+  } catch (e) {
+    // a page opened straight from disk can't export pictures it loaded from other files
+    toast('OPEN THROUGH A LOCAL SERVER OR USE THE SINGLE-FILE VERSION TO SAVE');
+    done();
+  }
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 2600);
+}
+
+/* ---------- sync between windows (#screen on one display, #slider on another) ---------- */
+
+const channel = 'BroadcastChannel' in window ? new BroadcastChannel('cosmic-scale-2') : null;
+const KEY = 'cosmic-scale-2';
+function send(msg) {
+  if (channel) channel.postMessage(msg);
+  try { localStorage.setItem(KEY, JSON.stringify({ ...msg, n: Math.random() })); } catch (e) { /* storage blocked */ }
+}
+function receive(msg) {
+  if (!msg) return;
+  const now = performance.now();
+  if (typeof msg.t === 'number' && !App.dragging) { App.tTarget = clamp(msg.t, 0, N - 1); updateButtons(); }
+  if (msg.phase === 'main' && App.phase === 'intro') leaveIntro(now);
+  if (msg.phase === 'intro') enterIntro(now);
+  if (Array.isArray(msg.pinned)) setPinned(msg.pinned);
+}
+if (channel) channel.onmessage = (e) => receive(e.data);
+window.addEventListener('storage', (e) => {
+  if (e.key !== KEY || !e.newValue) return;
+  try { receive(JSON.parse(e.newValue)); } catch (err) { /* ignore */ }
+});
+
+function setTarget(t) {
+  App.tTarget = clamp(t, 0, N - 1);
+  send({ t: App.tTarget });
+  updateButtons();
+}
+
+/* ---------- input ---------- */
+
+const KX0 = 94, KX1 = 1326; // knob centre at the two ends of the track
+const knobX = (t) => KX0 + (KX1 - KX0) * (t / (N - 1));
+const tFromX = (x) => clamp((x - KX0) / (KX1 - KX0), 0, 1) * (N - 1);
+function svgX(e) {
+  const pt = slider.createSVGPoint();
+  pt.x = e.clientX; pt.y = e.clientY;
+  return pt.matrixTransform(slider.getScreenCTM().inverse()).x;
+}
+
+let grab = 0; // where on the knob it was picked up, so it doesn't jump under the finger
+['track', 'knob'].forEach((id) => {
+  document.getElementById(id).addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (App.phase === 'intro') { start(); return; }
+    const x = svgX(e);
+    grab = id === 'knob' ? x - knobX(App.tShown) : 0;
+    App.dragging = true;
+    slider.setPointerCapture(e.pointerId);
+    setTarget(tFromX(x - grab));
+  });
+});
+slider.addEventListener('pointermove', (e) => { if (App.dragging) setTarget(tFromX(svgX(e) - grab)); });
+const release = () => { if (!App.dragging) return; App.dragging = false; setTarget(Math.round(App.tTarget)); };
+slider.addEventListener('pointerup', release);
+slider.addEventListener('pointercancel', release);
+slider.addEventListener('pointerdown', (e) => { if (App.phase === 'intro') { e.preventDefault(); start(); } });
+
+[['add', addCurrent], ['remove', removeBiggest], ['print', savePicture]].forEach(([id, fn]) => {
+  const el = btn[id];
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (App.phase === 'intro') { start(); return; }
+    el.classList.add('press');
+    fn();
+  });
+  const up = () => el.classList.remove('press');
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointerleave', up);
+});
+
+canvas.addEventListener('pointerdown', () => { if (App.phase === 'intro') start(); });
+
+// the screen scrolls too
+let wheelTimer = 0;
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (App.phase !== 'main') return;
+  setTarget(App.tTarget + (e.deltaY + e.deltaX) * 0.004);
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => setTarget(Math.round(App.tTarget)), 180);
+}, { passive: false });
+
+window.addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (App.phase === 'intro' && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); start(); return; }
+  const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+  if (step) { e.preventDefault(); if (App.phase === 'main') setTarget(Math.round(App.tTarget) + step); }
+  else if (e.key === '+' || e.key === '=') addCurrent();
+  else if (e.key === '-' || e.key === '_') removeBiggest();
+  else if (e.key === 'p' || e.key === 'P') savePicture();
+  else if (e.key === 'r' || e.key === 'R') restart();
+  else if (e.key === 'f' || e.key === 'F') {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+});
+
+/* ---------- layout of the page ---------- */
+
+const GAP = 40; // between the two when both are on one page (Figma units)
+
+function layout() {
+  const v = (location.hash || '').replace('#', '');
+  App.view = v === 'screen' || v === 'slider' ? v : 'both';
+  document.body.classList.toggle('solo-screen', App.view === 'screen');
+  document.body.classList.toggle('solo-slider', App.view === 'slider');
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const dpr = window.devicePixelRatio || 1;
+  let s, sx = 0, sy = 0, lx = 0, ly = 0;
+
+  if (App.view === 'screen') {
+    s = Math.min(vw / SW, vh / SH);
+    sx = (vw - SW * s) / 2; sy = (vh - SH * s) / 2;
+  } else if (App.view === 'slider') {
+    s = Math.min(vw / SLW, vh / SLH);
+    lx = (vw - SLW * s) / 2; ly = (vh - SLH * s) / 2;
+  } else {
+    const m = 16;
+    s = Math.min((vw - 2 * m) / SW, (vh - 2 * m) / (SH + GAP + SLH));
+    sx = lx = (vw - SW * s) / 2;
+    sy = (vh - (SH + GAP + SLH) * s) / 2;
+    ly = sy + (SH + GAP) * s;
+  }
+
+  canvas.style.display = App.view === 'slider' ? 'none' : 'block';
+  slider.style.display = App.view === 'screen' ? 'none' : 'block';
+  Object.assign(canvas.style, { left: sx + 'px', top: sy + 'px', width: SW * s + 'px', height: SH * s + 'px' });
+  Object.assign(slider.style, { left: lx + 'px', top: ly + 'px', width: SLW * s + 'px', height: SLH * s + 'px' });
+  App.k = Math.min(2, s * dpr);
+  const cw = Math.round(SW * App.k), ch = Math.round(SH * App.k);
+  if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+}
+window.addEventListener('resize', layout);
+window.addEventListener('hashchange', layout);
+
+/* ---------- loop ---------- */
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(now, dt);
+  knob.setAttribute('cx', knobX(App.dragging ? App.tTarget : App.tShown).toFixed(2));
+  if (App.view !== 'slider') drawScreen(ctx, App.k, now);
+  requestAnimationFrame(frame);
+}
+
+async function init() {
+  // the design is set in Akkurat Mono: wait for it (or the fallback) so text metrics are right
+  await Promise.race([
+    Promise.all([document.fonts.load(font(93)), document.fonts.load(font(19))]),
+    new Promise((r) => setTimeout(r, 2500)),
+  ]).catch(() => {});
+  loadItems();
+  layout();
+  enterIntro(performance.now());
+  requestAnimationFrame(frame);
+}
+
+init();

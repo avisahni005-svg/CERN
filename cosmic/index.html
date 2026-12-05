@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cosmic Scale</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&display=swap">
+<style>
+/* The licensed font is not in the repo: put AkkuratMonoLL-Regular.otf in cosmic/fonts/ (IBM Plex Mono otherwise) */
+@font-face {
+  font-family: "Akkurat Mono";
+  src: url("fonts/AkkuratMonoLL-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-display: block;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #161616;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* #screen or #slider on its own (one per display) */
+body.solo-screen { background: #000; }
+body.solo-slider { background: #faf9ed; }
+
+#screen, #slider {
+  position: absolute;
+  display: block;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#track, #knob, .btn { cursor: pointer; }
+.btn { transition: opacity 0.2s; }
+.btn.off { opacity: 0.3; }
+.btn.press circle:first-child { transform-box: fill-box; transform-origin: center; transform: scale(0.88); }
+.btn text { pointer-events: none; }
+#slider text { font-family: "Akkurat Mono", "IBM Plex Mono", ui-monospace, monospace; }
+
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 6px 10px;
+  font: 12px/1.2 "Akkurat Mono", "IBM Plex Mono", ui-monospace, monospace;
+  letter-spacing: 0.04em;
+  color: #ff0000;
+  background: #faf9ed;
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#toast.on { opacity: 1; }
+</style>
+</head>
+<body>
+<!-- Screen: 1680 × 1289 (Figma "Start.1–3" and "Screen 1.x"), drawn on the canvas in Figma coordinates -->
+<canvas id="screen" aria-label="Cosmic scale screen"></canvas>
+
+<!-- Slider: 1680 × 213 (Figma "Slider"). Knob = scroll through the objects, + adds the one on screen,
+     − takes away the biggest one added, P saves a picture of the screen -->
+<svg id="slider" viewBox="0 0 1680 213" aria-label="Scale slider">
+  <rect width="1680" height="213" fill="#FAF9ED"/>
+  <rect x="66" y="80" width="1288" height="53" rx="26.5" fill="#000" fill-opacity="0.2"/>
+  <rect id="track" x="40" y="46" width="1340" height="121" fill="transparent"/>
+  <circle id="knob" cx="1326" cy="106.5" r="21" fill="#FF0000"/>
+  <g id="add" class="btn" role="button" aria-label="Add">
+    <circle cx="1417" cy="106.5" r="21" fill="#FF0000"/>
+    <text x="1417" y="107.5" font-size="30" text-anchor="middle" dominant-baseline="central" fill="#000">+</text>
+    <circle cx="1417" cy="106.5" r="40" fill="transparent"/>
+  </g>
+  <g id="remove" class="btn" role="button" aria-label="Remove the biggest">
+    <circle cx="1501" cy="106.5" r="21" fill="#FF0000"/>
+    <text x="1501" y="105.5" font-size="30" text-anchor="middle" dominant-baseline="central" fill="#000">-</text>
+    <circle cx="1501" cy="106.5" r="40" fill="transparent"/>
+  </g>
+  <g id="print" class="btn" role="button" aria-label="Save a picture">
+    <circle cx="1585" cy="106.5" r="21" fill="#FF0000"/>
+    <text x="1585" y="107.5" font-size="30" text-anchor="middle" dominant-baseline="central" fill="#000">P</text>
+    <circle cx="1585" cy="106.5" r="40" fill="transparent"/>
+  </g>
+</svg>
+
+<p id="toast"></p>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
