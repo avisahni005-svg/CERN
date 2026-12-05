@@ -709,6 +709,7 @@ function buildIntro(now) {
   return {
     A: tapeA, B: tapeB, tap: makeTape(tapCells, [], LABEL_SPEED, now, INTRO.tap),
     ax: [x0, START.left], bx: [x0 + wA + wS, START.right - wB],
+    tapDy: START.ring.y - ty, // how far "Tap to Start" moves down to the centre once the QR code has gone
   };
 }
 
@@ -776,11 +777,17 @@ function drawStart(c, now) {
     c.stroke();
   });
   c.globalAlpha = 1;
-  if (!Link.guest) {
+  // the QR code shows until a slider has joined (or while Q asks for it); then "Tap to Start" moves to the centre
+  const wantQR = !Link.guest && (App.showQR || Link.sliders === 0);
+  App.startQR = mix(App.startQR ?? (wantQR ? 1 : 0), wantQR ? 1 : 0, 0.08);
+  if (App.startQR > 0.01) {
     const q = START.qr;
-    drawQR(c, START.ring.x - q.size / 2, q.y, q.size, smooth(INTRO.tap - 0.3, INTRO.tap + 0.5, t) * (1 - out));
+    drawQR(c, START.ring.x - q.size / 2, q.y, q.size, App.startQR * smooth(INTRO.tap - 0.3, INTRO.tap + 0.5, t) * (1 - out));
   }
+  c.save();
+  c.translate(0, I.tapDy * easeIO(1 - App.startQR));
   drawTape(c, I.tap, now, RED);
+  c.restore();
 }
 
 /* ---------- actions ---------- */
@@ -1068,6 +1075,8 @@ const Link = (() => {
   const url = (web ? location.origin + location.pathname : SITE) + '?join=' + room + '#slider';
 
   const conns = new Set(); // the screen: every slider that joined
+  const seen = new Map();  // when each one last checked in: a phone that closes or locks stops, and soon counts as gone
+  const ALIVE = 8000;
   let peer = null, host = null, tries = 0;
   const ready = () => typeof peerjs !== 'undefined';
 
@@ -1076,15 +1085,19 @@ const Link = (() => {
     peer.on('connection', (c) => {
       c.on('open', () => {
         conns.add(c);
+        seen.set(c, performance.now());
         c.send({ t: App.tTarget, pinned: App.pinned, phase: App.phase === 'intro' ? 'intro' : 'main' });
         toast('A SLIDER JOINED');
       });
       c.on('data', (m) => {
         if (!m || typeof m !== 'object') return;
+        seen.set(c, performance.now());
+        if (m.bye) { gone(); c.close(); return; }
+        if (m.ping) return;
         receive(m);
         conns.forEach((o) => { if (o !== c && o.open) o.send(m); });
       });
-      const gone = () => conns.delete(c);
+      const gone = () => { conns.delete(c); seen.delete(c); };
       c.on('close', gone);
       c.on('error', gone);
     });
@@ -1108,6 +1121,9 @@ const Link = (() => {
     peer.on('open', connect);
     peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
     peer.on('error', (e) => { if (e.type === 'peer-unavailable') setTimeout(connect, 2000); });
+    // check in with the screen every few seconds, and say goodbye when the page closes
+    setInterval(() => { if (host && host.open) host.send({ ping: 1 }); }, 2500);
+    addEventListener('pagehide', () => { if (host && host.open) host.send({ bye: 1 }); });
   }
 
   const post = throttled((msg) => {
@@ -1119,7 +1135,12 @@ const Link = (() => {
     guest, room, url,
     start() { if (ready()) (guest ? guestStart : hostStart)(); },
     send: post,
-    get sliders() { return conns.size; },
+    get sliders() {
+      const now = performance.now();
+      let n = 0;
+      conns.forEach((c) => { if (c.open && now - (seen.get(c) || 0) < ALIVE) n++; });
+      return n;
+    },
   };
 })();
 
