@@ -12,8 +12,10 @@
 // Views:  index.html          both, stacked
 //         index.html#screen   only the screen (e.g. on a monitor)
 //         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
-//         QR code             on the screen: scanning it opens the slider on a phone or any other device, over
-//                             the internet (see Link below)
+//         index.html?panel    the control panel (panel.js), to install as an app on the laptop: links and QR
+//                             codes that open the screen and the slider on any device, over the internet
+//                             (see Link below), and postcards saved on the laptop
+//         QR code             without the panel, on the screen: it opens the slider on a phone
 //         node server.js      or: serves it on the network, so the screen and the slider can be on different devices
 //                             (e.g. the screen on an iPad, the slider on a laptop): they follow each other through it
 // Keys:   ← → step · + add · − remove the biggest · P save a 4 × 6 in postcard · R back to the start · F fullscreen
@@ -864,9 +866,9 @@ const PRINT = {
 };
 const assets = { logo: null };
 
-function cardItems() {
-  const hero = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
-  return [hero, ...App.pinned.filter((s) => s !== hero.slug).map((s) => BY_SLUG.get(s))];
+function cardItems(t = App.tTarget, pinned = App.pinned) {
+  const hero = ITEMS[clamp(Math.round(t), 0, N - 1)];
+  return [hero, ...pinned.filter((s) => s !== hero.slug).map((s) => BY_SLUG.get(s)).filter(Boolean)];
 }
 
 function drawCard(c, items) {
@@ -965,15 +967,21 @@ function pngWithDpi(buf, dpi) {
 let saving = false;
 function savePostcard() {
   if (saving || App.phase !== 'main') return;
+  // joined to the control panel: the panel makes the postcard and saves it on its computer
+  if (Link.toPanel({ print: { t: Math.round(App.tTarget), pinned: App.pinned } })) { toast('SENDING THE POSTCARD TO THE LAPTOP…'); return; }
   saving = true;
   btn.print.classList.add('off');
-  const done = () => { saving = false; updateButtons(); };
-  const items = cardItems();
-  Promise.all(items.map(loadItem)).then(() => renderPostcard(items, done));
+  makePostcard(cardItems())
+    .then(({ blob, name }) => App.saveFile(blob, name))
+    .then(() => toast('POSTCARD SAVED · 4 × 6 IN'), (e) => toast(e && e.message === 'tainted'
+      // a page opened straight from disk can't export pictures it loaded from other files
+      ? 'OPEN THROUGH A LOCAL SERVER OR USE THE SINGLE-FILE VERSION TO SAVE' : 'COULD NOT SAVE'))
+    .finally(() => { saving = false; updateButtons(); });
 }
 
-function renderPostcard(items, done) {
-  try {
+// the postcard as a 1200 × 1800 PNG that says 300 dpi, and a file name for it
+function makePostcard(items) {
+  return Promise.all(items.map(loadItem)).then(() => new Promise((resolve, reject) => {
     const cv = document.createElement('canvas');
     cv.width = CARD.inW * CARD.dpi;   // 1200 × 1800 px
     cv.height = CARD.inH * CARD.dpi;
@@ -981,25 +989,40 @@ function renderPostcard(items, done) {
     const s = cv.height / CARD.h;
     c.setTransform(s, 0, 0, s, (cv.width - CARD.w * s) / 2, 0);
     drawCard(c, items);
-    cv.toBlob(async (blob) => {
-      if (!blob) { toast('COULD NOT SAVE'); done(); return; }
-      const file = pngWithDpi(await blob.arrayBuffer(), CARD.dpi);
-      const d = new Date(), z = (v) => String(v).padStart(2, '0');
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(file);
-      a.download = `cosmic-scale-postcard-${items[0].slug}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      toast('POSTCARD SAVED · 4 × 6 IN');
-      done();
-    }, 'image/png');
-  } catch (e) {
-    // a page opened straight from disk can't export pictures it loaded from other files
-    toast('OPEN THROUGH A LOCAL SERVER OR USE THE SINGLE-FILE VERSION TO SAVE');
-    done();
-  }
+    const d = new Date(), z = (v) => String(v).padStart(2, '0');
+    const name = `cosmic-scale-postcard-${items[0].slug}-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.png`;
+    try {
+      cv.toBlob(async (blob) => {
+        if (!blob) { reject(new Error('blob')); return; }
+        resolve({ blob: pngWithDpi(await blob.arrayBuffer(), CARD.dpi), name });
+      }, 'image/png');
+    } catch (e) { reject(new Error('tainted')); }
+  }));
+}
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+// where a postcard goes: the browser's downloads (the control panel saves into a folder of its own)
+App.saveFile = (blob, name) => { download(blob, name); return Promise.resolve(name); };
+
+// a font handed over (the panel's, or a file picked there): use it, and set the text again with it
+async function useFont(buf) {
+  try {
+    const face = new FontFace('Akkurat Mono', buf);
+    await face.load();
+    document.fonts.add(face);
+  } catch (e) { return false; }
+  if (App.phase === 'intro' && App.intro) App.intro = buildIntro(App.introT0);
+  App.layoutKey = null;
+  App.hero.textKey = null;
+  return true;
 }
 
 let toastTimer = 0;
@@ -1050,78 +1073,123 @@ const Net = (() => {
   return { send(msg) { if (ok) post(msg); } };
 })();
 
-/* A phone, tablet or another computer joins by scanning the QR code on the screen: it opens the slider
-   on the web (?join=<room>#slider) and connects to the screen directly (WebRTC, through the free PeerJS
-   service to find each other). The screen passes everything on to every slider that joined. */
+/* Devices join each other over the internet: WebRTC, through the free PeerJS service to find each other.
+   With the control panel (index.html?panel, installed on the laptop), the panel is the hub: the screen
+   (?join=<room>#screen) and the sliders (?join=<room>#slider) all connect to it, it passes everything on,
+   it makes and saves the postcards, and it can hand its font to the screens.
+   Without it, the screen is the hub: its QR code opens the slider on a phone. */
 
-const SITE = 'https://avisahni005-svg.github.io/CERN/cosmic/'; // where phones open the slider (GitHub Pages)
+const SITE = 'https://avisahni005-svg.github.io/CERN/cosmic/'; // the page on the web (GitHub Pages)
 
 const Link = (() => {
   const params = new URLSearchParams(location.search);
   const join = (params.get('join') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const guest = !!join;
+  const panel = !guest && params.has('panel');
   const ID = (r) => 'cosmic-scale-' + r;
   let room = join;
   if (!guest) {
-    try { room = localStorage.getItem('cosmic-room') || ''; } catch (e) { /* none */ }
+    // the panel and a screen on its own keep separate codes, so both can be open in one browser
+    const key = panel ? 'cosmic-panel-room' : 'cosmic-room';
+    try { room = localStorage.getItem(key) || ''; } catch (e) { /* none */ }
     if (!room) {
       const abc = 'abcdefghjkmnpqrstuvwxyz23456789';
       room = Array.from({ length: 6 }, () => abc[Math.floor(Math.random() * abc.length)]).join('');
-      try { localStorage.setItem('cosmic-room', room); } catch (e) { /* the code changes on each visit then */ }
+      try { localStorage.setItem(key, room); } catch (e) { /* the code changes on each visit then */ }
     }
   }
-  // where a phone should go: this page's own address when it's on the web or the network, else the site
+  // where the others should go: this page's own address when it's on the web or the network, else the site
   const web = /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[::1\])/.test(location.hostname);
-  const url = (web ? location.origin + location.pathname : SITE) + '?join=' + room + '#slider';
+  const base = web ? location.origin + location.pathname : SITE;
+  const urlFor = (view) => base + '?join=' + room + '#' + view;
 
-  const conns = new Set(); // the screen: every slider that joined
-  const seen = new Map();  // when each one last checked in: a phone that closes or locks stops, and soon counts as gone
+  // the hub: everyone who joined, what they are, and when each last checked in (a phone that closes or
+  // locks stops, and soon counts as gone)
+  const conns = new Set(), seen = new Map(), roles = new Map();
   const ALIVE = 8000;
-  let peer = null, host = null, tries = 0;
+  let peer = null, host = null, tries = 0, hub = null, online = false;
+  let fontData = null;                    // the hub: a font (base64) to hand to each screen
+  const fontIn = { parts: [], n: 0 };     // a screen: the font coming in, in pieces
   const ready = () => typeof peerjs !== 'undefined';
+
+  function sendFont(c) {
+    if (!fontData || !c.open) return;
+    const SIZE = 12000, n = Math.ceil(fontData.length / SIZE);
+    for (let i = 0; i < n; i++) c.send({ font: { i, n, d: fontData.slice(i * SIZE, (i + 1) * SIZE) } });
+  }
 
   function hostStart() {
     peer = new peerjs.Peer(ID(room), { debug: 0 });
+    peer.on('open', () => { online = true; tries = 0; });
     peer.on('connection', (c) => {
+      const gone = () => { conns.delete(c); seen.delete(c); roles.delete(c); };
       c.on('open', () => {
         conns.add(c);
         seen.set(c, performance.now());
-        c.send({ t: App.tTarget, pinned: App.pinned, phase: App.phase === 'intro' ? 'intro' : 'main' });
-        toast('A SLIDER JOINED');
+        c.send({ hub: panel ? 'panel' : 'screen', t: App.tTarget, pinned: App.pinned, phase: App.phase === 'intro' ? 'intro' : 'main' });
       });
       c.on('data', (m) => {
         if (!m || typeof m !== 'object') return;
         seen.set(c, performance.now());
         if (m.bye) { gone(); c.close(); return; }
         if (m.ping) return;
+        if (m.hello) {
+          roles.set(c, m.hello === 'screen' ? 'screen' : 'slider');
+          if (m.hello === 'screen') sendFont(c);
+          if (!panel) toast(m.hello === 'screen' ? 'A SCREEN JOINED' : 'A SLIDER JOINED');
+          return;
+        }
+        if (m.print) {
+          // a postcard asked for on a slider or a screen: made and saved here, on the panel's computer
+          const made = window.Panel ? Panel.print(m.print) : Promise.resolve(null);
+          made.then((name) => { if (c.open) c.send({ saved: name || '' }); });
+          return;
+        }
         receive(m);
         conns.forEach((o) => { if (o !== c && o.open) o.send(m); });
       });
-      const gone = () => { conns.delete(c); seen.delete(c); };
       c.on('close', gone);
       c.on('error', gone);
     });
-    peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+    peer.on('disconnected', () => { online = false; if (!peer.destroyed) peer.reconnect(); });
     peer.on('error', (e) => {
-      // this screen reloaded and the old one hasn't let go of the code yet: try again shortly
-      if (e.type === 'unavailable-id' && tries++ < 20) { peer.destroy(); setTimeout(hostStart, 2500); }
+      // reloaded, and the old page hasn't let go of the code yet: try again shortly
+      if (e.type === 'unavailable-id' && tries++ < 20) { online = false; peer.destroy(); setTimeout(hostStart, 2500); }
     });
   }
 
+  function takeFont(f) {
+    if (f.i === 0 || fontIn.n !== f.n) { fontIn.parts = []; fontIn.n = f.n; }
+    fontIn.parts[f.i] = f.d;
+    if (fontIn.parts.filter(Boolean).length === f.n) {
+      const bin = atob(fontIn.parts.join(''));
+      const buf = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+      fontIn.parts = [];
+      useFont(buf.buffer);
+    }
+  }
+
   function guestStart() {
-    toast('LOOKING FOR THE SCREEN…');
+    toast('CONNECTING…');
     peer = new peerjs.Peer({ debug: 0 });
     const connect = () => {
       if (peer.destroyed || peer.disconnected) return;
       host = peer.connect(ID(room), { serialization: 'json', reliable: true });
-      host.on('open', () => { toast('CONNECTED TO THE SCREEN'); });
-      host.on('data', (m) => { if (m && typeof m === 'object') receive(m); });
-      host.on('close', () => { host = null; toast('LOST THE SCREEN · RECONNECTING'); setTimeout(connect, 2000); });
+      host.on('open', () => { host.send({ hello: App.view }); toast('CONNECTED'); });
+      host.on('data', (m) => {
+        if (!m || typeof m !== 'object') return;
+        if (m.hub) hub = m.hub;
+        if (m.font) { takeFont(m.font); return; }
+        if ('saved' in m) { toast(m.saved ? 'POSTCARD SAVED ON THE LAPTOP' : 'COULD NOT SAVE THE POSTCARD'); return; }
+        receive(m);
+      });
+      host.on('close', () => { host = null; toast('LOST THE CONNECTION · RECONNECTING'); setTimeout(connect, 2000); });
     };
-    peer.on('open', connect);
-    peer.on('disconnected', () => { if (!peer.destroyed) peer.reconnect(); });
+    peer.on('open', () => { online = true; connect(); });
+    peer.on('disconnected', () => { online = false; if (!peer.destroyed) peer.reconnect(); });
     peer.on('error', (e) => { if (e.type === 'peer-unavailable') setTimeout(connect, 2000); });
-    // check in with the screen every few seconds, and say goodbye when the page closes
+    // check in with the hub every few seconds, and say goodbye when the page closes
     setInterval(() => { if (host && host.open) host.send({ ping: 1 }); }, 2500);
     addEventListener('pagehide', () => { if (host && host.open) host.send({ bye: 1 }); });
   }
@@ -1131,20 +1199,35 @@ const Link = (() => {
     else conns.forEach((c) => { if (c.open) c.send(msg); });
   });
 
+  function count(role) {
+    const now = performance.now();
+    let n = 0;
+    conns.forEach((c) => { if (c.open && now - (seen.get(c) || 0) < ALIVE && (roles.get(c) || 'slider') === role) n++; });
+    return n;
+  }
+
   return {
-    guest, room, url,
+    guest, panel, room, urlFor, url: urlFor('slider'),
     start() { if (ready()) (guest ? guestStart : hostStart)(); },
     send: post,
-    get sliders() {
-      const now = performance.now();
-      let n = 0;
-      conns.forEach((c) => { if (c.open && now - (seen.get(c) || 0) < ALIVE) n++; });
-      return n;
+    count,
+    get sliders() { return count('slider'); },
+    get online() { return online && !!peer && !peer.disconnected; },
+    get connected() { return !!(host && host.open); },
+    // a guest whose hub is the panel: hand it this (a postcard to make), and say whether it went
+    toPanel(msg) {
+      if (!guest || hub !== 'panel' || !host || !host.open) return false;
+      host.send(msg);
+      return true;
+    },
+    // the panel: a font for every screen, now and as they join
+    setFont(b64) {
+      fontData = b64;
+      conns.forEach((c) => { if (roles.get(c) === 'screen') sendFont(c); });
     },
   };
 })();
 
-// the QR code for Link.url, black on cream, drawn once
 const QR = (() => {
   let cv = null;
   return () => {
@@ -1176,9 +1259,12 @@ function drawQR(c, x, y, size, alpha = 1) {
 
 const channel = 'BroadcastChannel' in window ? new BroadcastChannel('cosmic-scale-2') : null;
 const KEY = 'cosmic-scale-2';
+// windows on one computer follow each other directly, unless they are joined through Link (they would
+// hear everything twice)
+const local = !Link.guest && !Link.panel;
 function send(msg) {
-  if (channel) channel.postMessage(msg);
-  try { localStorage.setItem(KEY, JSON.stringify({ ...msg, n: Math.random() })); } catch (e) { /* storage blocked */ }
+  if (channel && local) channel.postMessage(msg);
+  if (local) try { localStorage.setItem(KEY, JSON.stringify({ ...msg, n: Math.random() })); } catch (e) { /* storage blocked */ }
   Net.send(msg);
   Link.send(msg);
 }
@@ -1196,9 +1282,9 @@ function receive(msg) {
   if (typeof msg.pick === 'string') pickUp(msg.pick, now);
   if (Array.isArray(msg.pinned)) setPinned(msg.pinned);
 }
-if (channel) channel.onmessage = (e) => receive(e.data);
+if (channel && local) channel.onmessage = (e) => receive(e.data);
 window.addEventListener('storage', (e) => {
-  if (e.key !== KEY || !e.newValue) return;
+  if (!local || e.key !== KEY || !e.newValue) return;
   try { receive(JSON.parse(e.newValue)); } catch (err) { /* ignore */ }
 });
 
@@ -1286,7 +1372,7 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || App.view === 'panel') return;
   if (App.phase === 'intro' && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); start(); return; }
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   if (step) { e.preventDefault(); if (App.phase === 'main') setTarget(Math.round(App.tTarget) + step); }
@@ -1307,7 +1393,9 @@ const GAP = 40; // between the two when both are on one page (Figma units)
 
 function layout() {
   const v = (location.hash || '').replace('#', '');
-  App.view = v === 'screen' || v === 'slider' ? v : Link.guest ? 'slider' : 'both';
+  App.view = Link.panel ? 'panel' : v === 'screen' || v === 'slider' ? v : Link.guest ? 'slider' : 'both';
+  document.body.classList.toggle('panel', App.view === 'panel');
+  if (App.view === 'panel') { canvas.style.display = slider.style.display = 'none'; return; }
   if (App.view !== 'slider' && !App.loadingAll) { App.loadingAll = true; loadItems(); }
   document.body.classList.toggle('solo-screen', App.view === 'screen');
   document.body.classList.toggle('solo-slider', App.view === 'slider');
@@ -1359,7 +1447,7 @@ function frame(now) {
   last = now;
   update(now, dt);
   knob.setAttribute('cx', knobX(App.dragging ? App.tTarget : App.tShown).toFixed(2));
-  if (App.view !== 'slider') drawScreen(ctx, App.k, now);
+  if (App.view === 'screen' || App.view === 'both') drawScreen(ctx, App.k, now);
   requestAnimationFrame(frame);
 }
 
@@ -1374,6 +1462,7 @@ async function init() {
   enterIntro(performance.now());
   App.ready = true;
   App.inbox.splice(0).forEach(receive);
+  if (window.Panel) Panel.init();
   Link.start();
   requestAnimationFrame(frame);
 }

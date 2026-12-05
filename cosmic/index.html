@@ -7,6 +7,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="assets/icons/icon-192.png">
 <title>Cosmic Scale</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -64,6 +66,49 @@ body.solo-slider { background: #faf9ed; }
   white-space: nowrap;
 }
 #toast.on { opacity: 1; }
+
+/* ---------- the control panel (index.html?panel) ---------- */
+#panel { display: none; }
+body.panel { overflow: auto; background: #000; }
+html:has(body.panel) { background: #000; }
+body.panel #panel {
+  display: block;
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 28px 32px 40px;
+  color: #faf9ed;
+  font: 13px/1.45 "Akkurat Mono", "IBM Plex Mono", ui-monospace, monospace;
+  letter-spacing: 0.02em;
+}
+#panel header { display: flex; align-items: center; gap: 18px; padding-bottom: 18px; border-bottom: 1px solid rgba(250,249,237,0.25); }
+#panel .logo { height: 18px; }
+#panel h1 { flex: 1; margin: 0; font-size: 13px; font-weight: 400; }
+#panel h2 { margin: 0 0 12px; font-size: 13px; font-weight: 400; color: #ff0000; }
+#panel p { margin: 0; }
+#panel .muted { color: rgba(250,249,237,0.55); }
+#panel .status::before { content: "●"; margin-right: 8px; color: rgba(250,249,237,0.3); }
+#panel .status.on::before { color: #ff0000; }
+#panel .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; padding: 26px 0; border-bottom: 1px solid rgba(250,249,237,0.25); }
+#panel .card { display: grid; grid-template-columns: 168px 1fr; gap: 6px 22px; align-content: start; }
+#panel .card h2 { grid-column: 1 / -1; }
+#panel .qr { grid-row: span 4; width: 168px; height: 168px; image-rendering: pixelated; background: #faf9ed; }
+#panel .url { color: #faf9ed; word-break: break-all; text-decoration: underline; text-decoration-color: rgba(250,249,237,0.4); text-underline-offset: 3px; }
+#panel .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#panel button, #panel .button {
+  appearance: none; display: inline-block; padding: 7px 11px;
+  font: inherit; letter-spacing: inherit; text-decoration: none; color: #000; background: #faf9ed;
+  border: 0; border-radius: 0; cursor: pointer;
+}
+#panel button.red { background: #ff0000; color: #000; }
+#panel button:active, #panel .button:active { transform: translateY(1px); }
+#panel button[hidden] { display: none; }
+#panel section.block { padding: 26px 0; border-bottom: 1px solid rgba(250,249,237,0.25); display: grid; gap: 12px; }
+#panel .recent { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0 0; padding: 0; list-style: none; }
+#panel .recent li { width: 112px; }
+#panel .recent a { color: inherit; text-decoration: none; }
+#panel .recent img { display: block; width: 112px; height: 168px; object-fit: cover; background: #111; margin-bottom: 6px; }
+#panel .recent span { display: block; font-size: 10px; line-height: 1.3; color: rgba(250,249,237,0.55); }
+@media (max-width: 760px) { #panel .cards { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -97,6 +142,65 @@ body.solo-slider { background: #faf9ed; }
   </g>
 </svg>
 
+<!-- the control panel: index.html?panel (panel.js) -->
+<main id="panel">
+  <header>
+    <img class="logo" src="assets/cern-logo.svg" alt="CERN">
+    <h1>THE COSMIC SCALE · CONTROL PANEL</h1>
+    <p id="p-online" class="status">CONNECTING…</p>
+  </header>
+
+  <section class="cards">
+    <article class="card" data-view="screen">
+      <h2>SCREEN</h2>
+      <img class="qr" alt="QR code for the screen">
+      <p class="muted">Scan it, or open the link, on the device that shows the screen (e.g. the iPad).</p>
+      <a class="url" target="_blank" rel="noopener"></a>
+      <div class="row"><button class="copy" type="button">COPY LINK</button><a class="open button" target="_blank" rel="noopener">OPEN HERE</a></div>
+      <p class="count status"></p>
+    </article>
+    <article class="card" data-view="slider">
+      <h2>SLIDER</h2>
+      <img class="qr" alt="QR code for the slider">
+      <p class="muted">Scan it with a phone, or open the link on any screen. More than one can join.</p>
+      <a class="url" target="_blank" rel="noopener"></a>
+      <div class="row"><button class="copy" type="button">COPY LINK</button><a class="open button" target="_blank" rel="noopener">OPEN HERE</a></div>
+      <p class="count status"></p>
+    </article>
+  </section>
+
+  <section class="block">
+    <h2>NOW</h2>
+    <p id="p-now"></p>
+    <div class="row"><button id="p-restart" type="button">BACK TO THE START</button></div>
+  </section>
+
+  <section class="block">
+    <h2>POSTCARDS</h2>
+    <p>Pressing P on the slider or the screen saves the postcard on this computer.</p>
+    <p id="p-folder" class="muted"></p>
+    <div class="row">
+      <button id="p-choose" type="button" hidden>CHOOSE A FOLDER</button>
+      <button id="p-allow" class="red" type="button" hidden>ALLOW SAVING THERE</button>
+      <button id="p-print" type="button">SAVE ONE NOW</button>
+    </div>
+    <ul id="p-recent" class="recent"></ul>
+  </section>
+
+  <section class="block">
+    <h2>FONT</h2>
+    <p>Postcards and screens use <span id="p-font">IBM Plex Mono</span>.</p>
+    <p class="muted">Pick your Akkurat Mono font file (AkkuratMonoLL-Regular.otf) once: it stays in this app, is used for the postcards, and is sent to every screen that joins.</p>
+    <div class="row"><button id="p-fontbtn" type="button">CHOOSE FONT FILE…</button><input id="p-fontfile" type="file" accept=".otf,.ttf,.woff,.woff2" hidden></div>
+  </section>
+
+  <section class="block">
+    <h2>APP</h2>
+    <p id="p-install-hint" class="muted"></p>
+    <div class="row"><button id="p-install" class="red" type="button" hidden>INSTALL ON THIS COMPUTER</button></div>
+  </section>
+</main>
+
 <p id="toast"></p>
 
 <!-- phones and other screens join the screen through PeerJS (WebRTC); the QR code is drawn with qrcode-generator -->
@@ -104,5 +208,6 @@ body.solo-slider { background: #faf9ed; }
 <script src="vendor/qrcode.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>
+<script src="panel.js"></script>
 </body>
 </html>
