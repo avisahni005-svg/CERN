@@ -1,37 +1,36 @@
-// The plot screen (#plot, Figma "Plot Screen"): every postcard uploaded, scattered on cream and scrolling
-// sideways for ever. Always on. People wave a hand in front of the camera to move through them; a fist
-// turns the card in the middle over, to its back: the name, date and time, and message.
-// Without a camera (or to set it up): drag, the mouse wheel or ← →; a click, Space or Enter turns the card.
-// V shows the camera, F full screen. The postcards are kept here too, so it shows them without the panel.
+// The plot (Figma "Plot Screen"), on the screen itself: after UPLOAD the postcard glides into the middle and
+// every postcard uploaded so far comes in around it, scattered on cream and scrolling sideways for ever.
+// Enter (or two minutes with no one there) goes back to the start.
+//
+// Hands, through the camera (MediaPipe): a hand to the right moves the postcards from right to left, a hand
+// to the left moves them from left to right, faster the further out it is; towards the middle it slows down,
+// and the postcard nearest the middle comes to rest there. A fist turns that postcard over (name, date and
+// time, message), and again turns it back; it turns back by itself once it leaves the middle.
+// Without a camera: drag, the mouse wheel or ← →; a tap or Space turns the middle one. V shows the camera.
+// The postcards are kept on the screen's device too (IndexedDB), and the panel sends the ones it has.
 
 'use strict';
 
 window.Plot = (() => {
-  if ((location.hash || '').replace('#', '') !== 'plot') return null;
+  if (new URLSearchParams(location.search).has('panel')) return null;
 
-  const PH = 1289;                       // the frame's height (Figma "Plot Screen", 2090 × 1289)
-  const CENTRE_H = 652;                  // the card in the middle
+  const CENTRE_H = 652;                    // the card in the middle (Figma "Plot Screen")
   const SIZES = [436, 400, 330, 308, 272]; // the others, scattered (heights)
-  const BANDS = [450, 930];              // where the others sit, above and below the middle
+  const BANDS = [450, 930];                // where the others sit, above and below the middle
   const ASPECT = CARD.w / CARD.h;
-  const BACK_SHARE = 0.3;                // as in the design, some cards show their back
-  const HAND_GAIN = 5;                   // slots moved by a hand moving across the whole camera picture
+  const W = SW, PH = SH;                   // drawn on the screen, in its own coordinates
+  const OMEGA = 7.5;                       // the spring that brings a card to rest in the middle (critically damped)
+  const HAND = { dead: 0.07, full: 0.42, vmax: 3.4, follow: 4 };  // hand: no move near the middle → full speed out there
+  const FLIP = 0.72;                       // seconds to turn a card over
+  const IDLE = 120;                        // seconds with no one there → back to the start
   const MEDIAPIPE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
   const MODEL = 'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 
-  const cv = document.createElement('canvas');
-  cv.id = 'plot';
-  cv.setAttribute('aria-label', 'All the postcards');
-  document.body.appendChild(cv);
-  const c = cv.getContext('2d');
-
-  let archive = [];                      // the records, oldest first
-  let W = 2090, scale = 1, dpr = 1;
-  let s = 0, v = 0, tgt = null, lastInput = performance.now(), lastFrame = performance.now();
-  const flips = new Map();               // slot → { from, to, t0 } (true = back)
-  const arrive = new Map();              // id → time it came in
-  let fade0 = 0;
-  const hand = { x: 0.5, y: 0.5, seen: false, fist: false, prevX: null, fistN: 0, openN: 0, latched: false };
+  let archive = [];                        // the records, oldest first
+  let s = 0, v = 0, tgt = null, lastInput = performance.now(), nextDrift = 0;
+  const flips = new Map();                 // slot → { from, to, t0 } (true = back)
+  let entry = null;                        // { t0, k, from: [x, y, w, h] }: just uploaded, gliding in
+  const hand = { x: 0.5, y: 0.5, sx: 0.5, sy: 0.5, seen: false, seenA: 0, fist: false, fistN: 0, openN: 0, goneN: 0, latched: false };
   let camera = 'off', video = null, recognizer = null, showVideo = false, lastVideoTime = -1;
 
   /* ---------- kept here (IndexedDB) ---------- */
@@ -69,8 +68,8 @@ window.Plot = (() => {
 
   /* ---------- the cards, drawn once each (front and back) ---------- */
 
-  const cache = new Map();               // id|face → canvas (most recently used last)
-  let texH = 600;
+  const cache = new Map();                 // id|face → { cv, ready } (most recently used last)
+  let texH = 700;
   function texture(rec, back) {
     const key = rec.id + (back ? '|b' : '|f');
     let tex = cache.get(key);
@@ -151,9 +150,8 @@ window.Plot = (() => {
   // how far from the middle a card k slots away sits: wide near the middle, then in close
   // alternating columns above and below
   const F = (u) => (u < 1 ? 625 * u - 225 * u * u : 400 + (u - 1) * 175);
-  const faceOf = (k) => hash(k, 3) < BACK_SHARE;
 
-  function slot(k, now) {
+  function slot(k) {
     const d = k - s, ad = Math.abs(d);
     const g = smooth(0, 1, ad);
     const h = mix(CENTRE_H, SIZES[Math.floor(hash(k, 7) * SIZES.length)], g);
@@ -163,72 +161,109 @@ window.Plot = (() => {
     return { k, d, ad, x, y, w, h };
   }
 
+  // every card shows its front, unless it was turned over
   function faceNow(k, now) {
     const f = flips.get(k);
-    const base = faceOf(k);
-    if (!f) return { back: base, sx: 1 };
-    const p = clamp((now - f.t0) / 650, 0, 1);
-    return { back: p < 0.5 ? f.from : f.to, sx: Math.abs(Math.cos(Math.PI * p)) };
+    if (!f) return { back: false, sx: 1, lift: 1 };
+    const p = clamp((now - f.t0) / 1000 / FLIP, 0, 1);
+    const q = easeIO(p);
+    return { back: q < 0.5 ? f.from : f.to, sx: Math.abs(Math.cos(Math.PI * q)), lift: 1 + 0.045 * Math.sin(Math.PI * q) };
   }
+  const shows = (k) => { const f = flips.get(k); return f ? f.to : false; };
 
   function flipCentre(now = performance.now()) {
     if (!archive.length) return;
     const k = Math.round(s);
-    if (Math.abs(s - k) > 0.35) return;
+    if (Math.abs(s - k) > 0.4) return;
     const f = flips.get(k);
-    const cur = f ? f.to : faceOf(k);
-    flips.set(k, { from: cur, to: !cur, t0: now });
-    tgt = k; // hold it in the middle
+    if (f && now - f.t0 < FLIP * 500) return; // still turning
+    flips.set(k, { from: shows(k), to: !shows(k), t0: now });
+    tgt = k; // and it rests in the middle
   }
 
-  /* ---------- drawing ---------- */
+  /* ---------- moving ---------- */
 
-  function draw(now) {
-    const dt = Math.min(0.05, (now - lastFrame) / 1000);
+  // a critically damped spring to tgt that carries the speed it had: no jolt when a hand lets go
+  function spring(dt) {
+    const n = Math.max(1, Math.ceil(dt * 240)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      v += (OMEGA * OMEGA * (tgt - s) - 2 * OMEGA * v) * h;
+      s += v * h;
+    }
+    if (Math.abs(tgt - s) < 1e-4 && Math.abs(v) < 1e-3) { s = tgt; v = 0; }
+  }
+  // where to come to rest: the nearest card, a little ahead in the direction it was going
+  const restOn = () => Math.round(s + clamp(v * 0.16, -0.6, 0.6));
+
+  function move(now, dt) {
+    if (dragging) return;
+    // a hand out to one side: the postcards run that way; towards the middle they slow down
+    if (hand.seen && !hand.fist) {
+      const dx = hand.sx - 0.5;
+      const m = smooth(HAND.dead, HAND.full, Math.abs(dx));
+      if (m > 0) {
+        const want = Math.sign(dx) * HAND.vmax * m;
+        v += (want - v) * (1 - Math.exp(-dt * HAND.follow));
+        s += v * dt;
+        tgt = null;
+        return;
+      }
+    }
+    // nobody there for a while: one card along every few seconds
+    if (now - lastInput > 12000 && archive.length > 1) {
+      if (now > nextDrift) { tgt = Math.round(tgt ?? s) + 1; nextDrift = now + 5000; }
+    } else nextDrift = now + 2500;
+    if (tgt === null) tgt = restOn();
+    spring(dt);
+  }
+
+  /* ---------- drawing (on the screen's canvas, in its coordinates) ---------- */
+
+  let lastFrame = 0;
+  function draw(c, now) {
+    const dt = lastFrame ? Math.min(0.05, (now - lastFrame) / 1000) : 1 / 60;
     lastFrame = now;
-    track(now, dt);
+    track(now);
     move(now, dt);
 
-    c.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
     c.fillStyle = CREAM;
-    c.fillRect(0, 0, W, PH);
+    c.fillRect(-2, -2, W + 4, PH + 4);
     const n = archive.length;
-    if (!n) {
-      c.fillStyle = '#000';
-      c.font = font(46.5);
-      c.textAlign = 'center';
-      c.fillText('NO POSTCARDS YET', W / 2, PH / 2);
-      c.font = font(DESC.px);
-      c.fillText('PRESS P ON THE SLIDER, THEN UPLOAD ON THE SCREEN', W / 2, PH / 2 + 46);
-      c.textAlign = 'left';
-    } else {
+    const E = entry ? (now - entry.t0) / 1000 : 9;
+    if (E > 4) entry = null;
+    if (n) {
       const R = Math.ceil((W / 2 + 300 - 400) / 175) + 3;
       const list = [];
-      for (let k = Math.floor(s) - R; k <= Math.ceil(s) + R; k++) list.push(slot(k, now));
+      for (let k = Math.floor(s) - R; k <= Math.ceil(s) + R; k++) list.push(slot(k));
       list.sort((a, b) => b.ad - a.ad);
-      const sceneA = fade0 ? smooth(0, 0.8, (now - fade0) / 1000) : 1;
       list.forEach((sl) => {
         const rec = archive[mod(sl.k, n)];
         let { x, y, w, h } = sl;
-        if (x + w / 2 < 0 || x - w / 2 > W) return;
-        // a card that just came in rises from below
-        const a = arrive.get(rec.id);
-        let alpha = sceneA;
-        if (a && Math.abs(sl.d) < 0.6) {
-          const p = easeIO(clamp((now - a) / 1300, 0, 1));
-          y += (1 - p) * (PH + h);
-          alpha = 1;
+        let alpha = 1, grow = 1;
+        if (entry && sl.k === entry.k) {
+          // the postcard just uploaded glides from where it was signed into the middle
+          const p = glide(clamp((E - 0.05) / 1.25, 0, 1));
+          const [fx, fy, fw, fh] = entry.from;
+          x = mix(fx + fw / 2, x, p); y = mix(fy + fh / 2, y, p);
+          w = mix(fw, w, p); h = mix(fh, h, p);
+        } else if (entry) {
+          // and the others come in around it, the nearest first
+          const p = glide(clamp((E - 0.45 - 0.06 * sl.ad) / 0.9, 0, 1));
+          alpha = p;
+          grow = 0.9 + 0.1 * p;
+          y += (1 - p) * 26 * Math.sign(sl.y - PH / 2 || 1);
         }
-        // cards that drift away from the middle turn back to how they were
+        if (x + w / 2 < -20 || x - w / 2 > W + 20) return;
+        // a card turned over turns back once it leaves the middle
         const f = flips.get(sl.k);
-        if (f && sl.ad > 0.7 && f.to !== faceOf(sl.k) && now - f.t0 > 650) flips.set(sl.k, { from: f.to, to: faceOf(sl.k), t0: now });
-        if (f && sl.ad > 2.5) flips.delete(sl.k);
-        const { back, sx } = faceNow(sl.k, now);
+        if (f && sl.ad > 0.5 && f.to && now - f.t0 > FLIP * 1000) flips.set(sl.k, { from: true, to: false, t0: now });
+        else if (f && !f.to && now - f.t0 > FLIP * 1000) flips.delete(sl.k);
+        const { back, sx, lift } = faceNow(sl.k, now);
         const tex = texture(rec, back);
         c.globalAlpha = alpha;
         c.save();
         c.translate(x, y);
-        c.scale(Math.max(0.02, sx), 1);
+        c.scale(Math.max(0.01, sx) * grow * lift, grow * lift);
         if (tex) c.drawImage(tex, -w / 2, -h / 2, w, h);
         else { c.fillStyle = '#000'; c.fillRect(-w / 2, -h / 2, w, h); }
         c.restore();
@@ -236,26 +271,37 @@ window.Plot = (() => {
       });
     }
 
-    // the hand, where the camera sees it
-    if (hand.seen) {
-      const hx = hand.x * W, hy = hand.y * PH;
+    // the hand, where the camera sees it: a soft red ring that closes to a dot for a fist
+    hand.seenA = mix(hand.seenA, hand.seen ? 1 : 0, 1 - Math.exp(-dt * 8));
+    hand.fistA = mix(hand.fistA || 0, hand.fist ? 1 : 0, 1 - Math.exp(-dt * 12));
+    hand.dx = mix(hand.dx ?? hand.sx, hand.sx, 1 - Math.exp(-dt * 14));
+    hand.dy = mix(hand.dy ?? hand.sy, hand.sy, 1 - Math.exp(-dt * 14));
+    if (hand.seenA > 0.01) {
+      const hx = hand.dx * W, hy = hand.dy * PH;
+      c.globalAlpha = 0.9 * hand.seenA;
       c.strokeStyle = RED;
       c.fillStyle = RED;
       c.lineWidth = 4;
       c.beginPath();
-      c.arc(hx, hy, hand.fist ? 20 : 26, 0, Math.PI * 2);
-      if (hand.fist) c.fill(); else c.stroke();
+      c.arc(hx, hy, mix(26, 18, hand.fistA), 0, Math.PI * 2);
+      c.stroke();
+      c.globalAlpha = hand.seenA * hand.fistA;
+      c.fill();
+      c.globalAlpha = 1;
     }
 
     // how it works, small at the bottom
+    c.globalAlpha = entry ? smooth(1.3, 2.1, E) : 1;
     c.font = font(DESC.px);
-    c.fillStyle = 'rgba(0,0,0,0.55)';
+    c.fillStyle = 'rgba(0,0,0,0.5)';
     c.textAlign = 'center';
-    const hint = camera === 'on' ? 'WAVE YOUR HAND TO MOVE THROUGH THE POSTCARDS · MAKE A FIST TO TURN THE ONE IN THE MIDDLE OVER'
+    c.textBaseline = 'alphabetic';
+    const hint = camera === 'on' ? 'MOVE YOUR HAND LEFT OR RIGHT TO GO THROUGH THE POSTCARDS · MAKE A FIST TO TURN THE ONE IN THE MIDDLE OVER'
       : camera === 'starting' ? 'STARTING THE CAMERA…'
-        : 'DRAG OR USE ← → TO MOVE THROUGH THE POSTCARDS · CLICK TO TURN THE ONE IN THE MIDDLE OVER';
+        : 'DRAG OR USE ← → TO GO THROUGH THE POSTCARDS · TAP TO TURN THE ONE IN THE MIDDLE OVER';
     c.fillText(hint, W / 2, PH - 34);
     c.textAlign = 'left';
+    c.globalAlpha = 1;
 
     if (showVideo && video && video.readyState >= 2) {
       const vw = 320, vh = vw * (video.videoHeight / video.videoWidth || 0.75);
@@ -265,32 +311,12 @@ window.Plot = (() => {
       c.drawImage(video, 0, 0, vw, vh);
       c.restore();
     }
-    requestAnimationFrame(draw);
-  }
-
-  // scrolling: follows a hand or a drag, glides on, settles on a card; drifts slowly when no one is there
-  function move(now, dt) {
-    if (dragging || (hand.seen && !hand.fist && hand.prevX !== null)) return;
-    if (tgt !== null) {
-      s += (tgt - s) * (1 - Math.exp(-dt * 6));
-      v = 0;
-      if (Math.abs(tgt - s) < 0.001) { s = tgt; }
-      if (now - lastInput > 9000) tgt = null;
-      return;
-    }
-    if (now - lastInput > 12000 && archive.length > 1) {
-      v = mix(v, 0.12, 1 - Math.exp(-dt * 0.8)); // nobody there: a slow drift
-      s += v * dt;
-      return;
-    }
-    s += v * dt;
-    v *= Math.exp(-dt * 1.8);
-    if (Math.abs(v) < 0.35) s += (Math.round(s) - s) * (1 - Math.exp(-dt * 5));
   }
 
   /* ---------- hands (MediaPipe gesture recognizer, through the camera) ---------- */
 
   async function startCamera() {
+    if (camera !== 'off') return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { camera = 'none'; return; }
     camera = 'starting';
     try {
@@ -302,7 +328,7 @@ window.Plot = (() => {
       const vision = await import(MEDIAPIPE + '/vision_bundle.mjs');
       const files = await vision.FilesetResolver.forVisionTasks(MEDIAPIPE + '/wasm');
       const make = (delegate) => vision.GestureRecognizer.createFromOptions(files, {
-        baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numHands: 2,
+        baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numHands: 1,
       });
       try { recognizer = await make('GPU'); } catch (e) { recognizer = await make('CPU'); }
       camera = 'on';
@@ -312,7 +338,7 @@ window.Plot = (() => {
     }
   }
 
-  function track(now, dt) {
+  function track(now) {
     if (!recognizer || !video || video.readyState < 2 || video.currentTime === lastVideoTime) return;
     lastVideoTime = video.currentTime;
     let res = null;
@@ -320,127 +346,106 @@ window.Plot = (() => {
     feed(res && res.landmarks && res.landmarks.length ? {
       landmarks: res.landmarks,
       fist: (res.gestures || []).some((g) => g[0] && g[0].categoryName === 'Closed_Fist' && g[0].score > 0.55),
-    } : null, now, dt);
+    } : null, now);
   }
 
-  // one camera frame's hands → the hand cursor, scrolling and the fist (also how tests drive it)
-  function feed(f, now = performance.now(), dt = 1 / 30) {
+  // one camera frame's hand → where it is, and the fist (also how tests drive it)
+  function feed(f, now = performance.now()) {
     if (!f) {
-      hand.seen = false;
-      if (hand.prevX !== null && Math.abs(v) < 0.35) tgt = Math.round(s); // let go: settle
-      hand.prevX = null;
+      if (++hand.goneN > 4) { hand.seen = false; hand.fist = false; } // a missed frame or two isn't letting go
       hand.fistN = 0;
       if (++hand.openN > 3) hand.latched = false;
       return;
     }
+    hand.goneN = 0;
     const lm = f.landmarks[0];
     const palm = [0, 5, 9, 13, 17].map((i) => lm[i]);
     const x = 1 - palm.reduce((a, p) => a + p.x, 0) / palm.length; // mirrored, like a mirror
     const y = palm.reduce((a, p) => a + p.y, 0) / palm.length;
+    if (!hand.seen) { hand.sx = x; hand.sy = y; }
     hand.seen = true;
-    hand.x = mix(hand.x, x, 0.5);
-    hand.y = mix(hand.y, y, 0.5);
+    hand.sx = mix(hand.sx, x, 0.45);
+    hand.sy = mix(hand.sy, y, 0.45);
     lastInput = now;
     if (f.fist) {
       hand.openN = 0;
-      hand.prevX = null;
-      if (++hand.fistN >= 3 && !hand.latched) { hand.latched = true; hand.fist = true; flipCentre(now); }
+      if (++hand.fistN >= 3 && !hand.latched) { hand.latched = true; hand.fist = true; tgt = restOn(); flipCentre(now); }
       return;
     }
     hand.fistN = 0;
     if (++hand.openN > 3) { hand.latched = false; hand.fist = false; }
-    if (hand.prevX !== null) {
-      const ds = -(hand.x - hand.prevX) * HAND_GAIN;
-      s += ds;
-      v = mix(v, ds / Math.max(dt, 1 / 120), 0.3);
-      tgt = null;
-    }
-    hand.prevX = hand.x;
   }
 
-  /* ---------- mouse, touch, keys ---------- */
+  /* ---------- touch, mouse and keys (the screen passes them on in the plot) ---------- */
 
   let dragging = false, dragX = 0, moved = 0, dragT = 0;
-  cv.addEventListener('pointerdown', (e) => {
-    dragging = true; dragX = e.clientX; moved = 0; dragT = performance.now(); v = 0; tgt = null;
+  function pointerDown(x) {
+    dragging = true; dragX = x; moved = 0; dragT = performance.now(); v = 0; tgt = null;
     lastInput = dragT;
-    cv.setPointerCapture(e.pointerId);
-  });
-  cv.addEventListener('pointermove', (e) => {
+  }
+  function pointerMove(x) {
     if (!dragging) return;
     const now = performance.now();
-    const dx = e.clientX - dragX;
-    dragX = e.clientX;
+    const dx = x - dragX;
+    dragX = x;
     moved += Math.abs(dx);
-    const ds = -dx / scale / 330;
+    const ds = -dx / 330;
     s += ds;
     v = mix(v, ds / Math.max((now - dragT) / 1000, 1 / 120), 0.4);
     dragT = now;
     lastInput = now;
-  });
-  const up = () => {
+  }
+  function pointerUp() {
     if (!dragging) return;
     dragging = false;
-    if (moved < 6) flipCentre();
-  };
-  cv.addEventListener('pointerup', up);
-  cv.addEventListener('pointercancel', up);
-  cv.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    s += (e.deltaX + e.deltaY) / 500;
-    v = 0; tgt = null;
+    if (performance.now() - dragT > 90) v = 0; // held still before letting go
+    if (moved < 8) { tgt = restOn(); flipCentre(); return; }
+    tgt = Math.round(s + clamp(v * 0.22, -2, 2)); // flicked: glides on to a card
+  }
+  let wheelEnd = 0;
+  function wheel(d) {
+    s += d / 500;
+    v = 0;
+    tgt = s;
     lastInput = performance.now();
     clearTimeout(wheelEnd);
-    wheelEnd = setTimeout(() => { tgt = Math.round(s); }, 160);
-  }, { passive: false });
-  let wheelEnd = 0;
-  addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    wheelEnd = setTimeout(() => { tgt = Math.round(s); }, 140);
+  }
+  function key(e) {
     lastInput = performance.now();
-    if (e.key === 'ArrowRight') { tgt = Math.round(tgt ?? s) + 1; e.preventDefault(); }
-    else if (e.key === 'ArrowLeft') { tgt = Math.round(tgt ?? s) - 1; e.preventDefault(); }
-    else if (e.key === ' ' || e.key === 'Enter') { flipCentre(); e.preventDefault(); }
-    else if (e.key === 'v' || e.key === 'V') showVideo = !showVideo;
-    else if (e.key === 'f' || e.key === 'F') {
-      if (document.fullscreenElement) document.exitFullscreen();
-      else document.documentElement.requestFullscreen?.().catch(() => {});
-    }
-  });
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { tgt = Math.round(tgt ?? s) + 1; return true; }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { tgt = Math.round(tgt ?? s) - 1; return true; }
+    if (e.key === ' ') { flipCentre(); return true; }
+    if (e.key === 'v' || e.key === 'V') { showVideo = !showVideo; return true; }
+    return false;
+  }
 
   /* ---------- in and out ---------- */
 
   function layout() {
-    const vw = innerWidth, vh = innerHeight;
-    dpr = Math.min(2, devicePixelRatio || 1);
-    scale = vh / PH;
-    W = vw / scale;
-    cv.width = Math.round(vw * dpr);
-    cv.height = Math.round(vh * dpr);
-    cv.style.width = vw + 'px';
-    cv.style.height = vh + 'px';
-    const h = Math.round(Math.min(CARD.h, CENTRE_H * scale * dpr * 1.05));
+    const h = Math.round(Math.min(CARD.h, CENTRE_H * App.k * 1.1));
     if (Math.abs(h - texH) > 40) { texH = h; cache.clear(); }
   }
 
-  // a postcard uploaded just now: it comes in at the middle, rises, then shows its back for a while
-  function add(rec, animate) {
-    if (!merge([rec]) || !animate) return;
-    const n = archive.length, i = archive.findIndex((r) => r.id === rec.id);
+  // UPLOAD: this postcard comes to rest in the middle, the others come in around it
+  // (rect: where it was on the screen; card: it, already drawn)
+  function enter(rec, rect, card) {
+    merge([rec]);
+    const n = archive.length, i = Math.max(0, archive.findIndex((r) => r.id === rec.id));
     let k = Math.round(s);
     k += mod(i - k, n);
-    if (k - s > n / 2) k -= n;
-    s = k; tgt = k; v = 0;
+    s = tgt = k; v = 0;
     flips.clear();
     const now = performance.now();
-    arrive.set(rec.id, now);
-    fade0 = now;
+    entry = { t0: now, k, from: rect };
     lastInput = now;
-    flips.set(k, { from: false, to: true, t0: now + 1900 });
-    setTimeout(() => {
-      const f = flips.get(k);
-      if (f && f.to) flips.set(k, { from: true, to: false, t0: performance.now() });
-    }, 9000);
+    lastFrame = 0;
+    if (card) { cache.delete(rec.id + '|f'); cache.set(rec.id + '|f', { cv: card, ready: true }); }
+    startCamera();
   }
+
+  // one uploaded on another screen
+  function add(rec) { merge([rec]); }
 
   function takeArchive(part) {
     if (part && Array.isArray(part.list)) merge(part.list);
@@ -454,21 +459,21 @@ window.Plot = (() => {
 
   function refresh() { cache.clear(); }
 
+  // seconds since anyone did anything here
+  const idle = (now) => (now - lastInput) / 1000;
+
   async function init() {
-    document.title = 'Cosmic Scale · Plot';
     layout();
-    addEventListener('resize', layout);
     const kept = await store.get('archive');
     if (Array.isArray(kept)) merge(kept);
     s = Math.max(0, archive.length - 1);
-    requestAnimationFrame(draw);
-    loadItems();
-    // always on: keep the display awake
-    const awake = () => { if (document.visibilityState === 'visible' && navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {}); };
-    awake();
-    document.addEventListener('visibilitychange', awake);
-    startCamera();
+    // the screen of an exhibit: the camera is set up straight away, so it is ready (and allowed) by the first plot
+    if (App.view === 'screen') startCamera();
   }
 
-  return { init, layout, add, takeArchive, remove, refresh, feed, flipCentre, get archive() { return archive; }, get s() { return s; }, get camera() { return camera; } };
+  return {
+    init, layout, enter, add, takeArchive, remove, refresh, feed, flipCentre, draw, idle, IDLE,
+    pointerDown, pointerMove, pointerUp, wheel, key, startCamera,
+    get archive() { return archive; }, get s() { return s; }, get camera() { return camera; },
+  };
 })();

@@ -1,8 +1,9 @@
 // Cosmic Scale control panel: index.html?panel, installed as an app on the laptop.
-// It is the hub the screen, the sliders and the plot screen join (see Link in app.js): it shows a link and
-// a QR code for each. It keeps every postcard uploaded on the screen (the archive the plot screen shows),
-// saves each one as a PNG on this computer (in a folder picked here where the browser allows it, else in
-// Downloads), and keeps a font file to use and hand to the screens.
+// It is the hub the screen and the sliders join (see Link in app.js): it shows a link and a QR code for
+// each. It keeps every postcard uploaded on the screen (the archive the screen's plot shows), saves each one
+// as a PNG on this computer (in a folder picked here where the browser allows it, else in Downloads), and
+// keeps a font file to use and hand to the screens. In the Mac app (mac/), window.cosmicApp saves the
+// files, and opens the screen window it publishes over Syphon.
 
 'use strict';
 
@@ -69,7 +70,8 @@ window.Panel = (() => {
 
   /* ---------- postcards: into a folder, or Downloads ---------- */
 
-  const canPick = 'showDirectoryPicker' in window;
+  const native = window.cosmicApp || null; // the Mac app
+  const canPick = !native && 'showDirectoryPicker' in window;
   let dir = null;
 
   async function allowed(ask) {
@@ -83,6 +85,12 @@ window.Panel = (() => {
 
   async function showFolder() {
     const folder = $('p-folder');
+    if (native) {
+      $('p-choose').hidden = false;
+      $('p-choose').textContent = 'CHOOSE ANOTHER FOLDER';
+      folder.textContent = `They go into the folder “${await native.folder()}”.`;
+      return;
+    }
     if (!canPick) {
       folder.textContent = 'They go into your Downloads folder.';
       return;
@@ -102,6 +110,7 @@ window.Panel = (() => {
   }
 
   async function chooseFolder() {
+    if (native) { await native.chooseFolder(); showFolder(); return; }
     try {
       dir = await showDirectoryPicker({ id: 'cosmic-postcards', mode: 'readwrite', startIn: 'pictures' });
       await store.set('dir', dir);
@@ -111,7 +120,9 @@ window.Panel = (() => {
 
   async function saveFile(blob, name, rec) {
     let where = 'Downloads';
-    if (dir && await allowed(false)) {
+    if (native) {
+      where = await native.saveFile(name, await blob.arrayBuffer());
+    } else if (dir && await allowed(false)) {
       try {
         const fh = await dir.getFileHandle(name, { create: true });
         const w = await fh.createWritable();
@@ -126,7 +137,7 @@ window.Panel = (() => {
     return name;
   }
 
-  // the latest postcards: a picture, when and who, and (for uploaded ones) a way to take one off the plot
+  // the latest postcards: a picture, when and who, and (for uploaded ones) a way to take one out of the plot
   function addRecent(rec, where, blob) {
     const li = document.createElement('li');
     if (rec) li.dataset.id = rec.id;
@@ -176,14 +187,15 @@ window.Panel = (() => {
     return cv;
   }
 
-  /* ---------- the archive: every postcard uploaded, for the plot screen ---------- */
+  /* ---------- the archive: every postcard uploaded, for the screens' plot ---------- */
 
   let archive = [];
   const archiveReady = store.get('archive').then((a) => { if (Array.isArray(a)) archive = a; });
   const keep = () => {
     store.set('archive', archive);
     // and a copy next to the PNGs, when there is a folder
-    if (dir) allowed(false).then(async (ok) => {
+    if (native) native.saveFile('cosmic-scale-postcards.json', new TextEncoder().encode(JSON.stringify(archive, null, 1)).buffer).catch(() => {});
+    else if (dir) allowed(false).then(async (ok) => {
       if (!ok) return;
       try {
         const fh = await dir.getFileHandle('cosmic-scale-postcards.json', { create: true });
@@ -194,7 +206,7 @@ window.Panel = (() => {
     });
   };
 
-  // uploaded on the screen: keep it, save its PNG here (the plot screens get it from Link)
+  // uploaded on the screen: keep it, save its PNG here (other screens get it from Link)
   async function upload(rec) {
     await archiveReady;
     if (!rec || typeof rec.id !== 'string' || archive.some((r) => r.id === rec.id)) return;
@@ -217,7 +229,7 @@ window.Panel = (() => {
   }
 
   function removeCard(rec) {
-    if (!confirm(`Take the postcard from ${rec.name || 'ANONYMOUS'} off the plot screen? (The PNG stays.)`)) return;
+    if (!confirm(`Take the postcard from ${rec.name || 'ANONYMOUS'} out of the plot? (The PNG stays.)`)) return;
     archive = archive.filter((r) => r.id !== rec.id);
     keep();
     send({ remove: rec.id });
@@ -256,6 +268,11 @@ window.Panel = (() => {
   /* ---------- installing ---------- */
 
   function showInstall() {
+    if (native) {
+      $('p-install-hint').textContent = 'This is the Cosmic Scale app. Its screen window shows the screen and sends it to MadMapper (or any Syphon app) as “Cosmic Scale”.';
+      $('p-native').hidden = false;
+      return;
+    }
     const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     const safari = /Safari\//.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent);
     $('p-install').hidden = !installPrompt;
@@ -285,11 +302,16 @@ window.Panel = (() => {
       el.classList.toggle('on', n > 0);
     });
     const item = ITEMS[clamp(Math.round(App.tTarget), 0, N - 1)];
-    $('p-now').textContent = App.flowOn ? 'SOMEONE IS SIGNING A POSTCARD ON THE SCREEN'
+    $('p-now').textContent = App.screenPhase === 'plot' ? 'THE PLOT: ALL THE POSTCARDS (ENTER ON THE SCREEN GOES BACK TO THE START)'
+      : App.flowOn ? 'SOMEONE IS SIGNING A POSTCARD ON THE SCREEN'
       : App.phase === 'main'
         ? `${item.name} · ${size(item.size)}${App.pinned.length ? ` · ${App.pinned.length} ADDED` : ''}`
         : 'THE START SCREEN';
-    $('p-archive').textContent = `${archive.length} on the plot screen so far.`;
+    $('p-archive').textContent = `${archive.length} in the plot so far.`;
+    if (native) native.status().then((st) => {
+      $('p-syphon').textContent = st.syphon;
+      $('p-syphon').classList.toggle('on', !!st.publishing);
+    }).catch(() => {});
   }
 
   // the buttons work from the start (init runs once the page has its fonts)
@@ -298,6 +320,10 @@ window.Panel = (() => {
   $('p-allow').addEventListener('click', async () => { await allowed(true); showFolder(); });
   $('p-print').addEventListener('click', () => print({ t: App.tTarget, pinned: App.pinned }));
   $('p-restart').addEventListener('click', restart);
+  if (native) {
+    $('p-screenwin').addEventListener('click', () => native.openScreen());
+    native.setRoom(Link.room);
+  }
   $('p-fontbtn').addEventListener('click', () => $('p-fontfile').click());
   $('p-fontfile').addEventListener('change', async (e) => {
     const f = e.target.files[0];

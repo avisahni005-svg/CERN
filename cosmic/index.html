@@ -78,21 +78,20 @@ body.solo-slider { background: #faf9ed; }
   border-radius: 0;
   outline: 0;
   background: transparent;
-  color: #000;
-  caret-color: #ff0000;
-  font-family: "Akkurat Mono", "IBM Plex Mono", ui-monospace, monospace;
+  /* what is typed is drawn on the screen, inside the box (flow.js): the field itself shows nothing */
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: transparent;
+  font: 16px/1.2 "Akkurat Mono", "IBM Plex Mono", ui-monospace, monospace; /* 16px: iPads don't zoom in */
   resize: none;
   overflow: hidden;
+  cursor: text;
   -webkit-appearance: none;
   appearance: none;
 }
 .field.on { display: block; }
-.field::placeholder { color: rgba(0, 0, 0, 0.35); }
-
-/* the plot screen (#plot) */
-body.plot { background: #faf9ed; }
-#plot { position: fixed; left: 0; top: 0; touch-action: none; cursor: grab; }
-#plot:active { cursor: grabbing; }
+.field::placeholder { color: transparent; }
+.field::selection { background: transparent; }
 
 /* ---------- the control panel (index.html?panel) ---------- */
 #panel { display: none; }
@@ -115,7 +114,7 @@ body.panel #panel {
 #panel .muted { color: rgba(250,249,237,0.55); }
 #panel .status::before { content: "●"; margin-right: 8px; color: rgba(250,249,237,0.3); }
 #panel .status.on::before { color: #ff0000; }
-#panel .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; padding: 26px 0; border-bottom: 1px solid rgba(250,249,237,0.25); }
+#panel .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 420px)); gap: 32px; padding: 26px 0; border-bottom: 1px solid rgba(250,249,237,0.25); }
 #panel .card { display: grid; grid-template-columns: 1fr; gap: 10px; align-content: start; }
 #panel .qr { width: 168px; height: 168px; image-rendering: pixelated; background: #faf9ed; }
 #panel .url { color: #faf9ed; word-break: break-all; text-decoration: underline; text-decoration-color: rgba(250,249,237,0.4); text-underline-offset: 3px; }
@@ -127,7 +126,7 @@ body.panel #panel {
 }
 #panel button.red { background: #ff0000; color: #000; }
 #panel button:active, #panel .button:active { transform: translateY(1px); }
-#panel button[hidden] { display: none; }
+#panel [hidden] { display: none !important; }
 #panel section.block { padding: 26px 0; border-bottom: 1px solid rgba(250,249,237,0.25); display: grid; gap: 12px; }
 #panel .recent { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0 0; padding: 0; list-style: none; }
 #panel .recent li { width: 112px; }
@@ -136,7 +135,6 @@ body.panel #panel {
 #panel .recent span { display: block; font-size: 10px; line-height: 1.3; color: rgba(250,249,237,0.55); }
 #panel .recent canvas { display: block; width: 112px; height: 168px; margin-bottom: 6px; }
 #panel .recent button { margin-top: 6px; padding: 3px 6px; font-size: 10px; background: transparent; color: #faf9ed; border: 1px solid rgba(250,249,237,0.4); }
-@media (max-width: 900px) { #panel .cards { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 600px) { #panel .cards { grid-template-columns: 1fr; } }
 </style>
 </head>
@@ -183,7 +181,7 @@ body.panel #panel {
     <article class="card" data-view="screen">
       <h2>SCREEN</h2>
       <img class="qr" alt="QR code for the screen">
-      <p class="muted">Scan it, or open the link, on the device that shows the screen (e.g. the iPad).</p>
+      <p class="muted">Scan it, or open the link, on the device that shows the screen (e.g. the iPad). Its camera moves the postcards in the plot, after UPLOAD.</p>
       <a class="url" target="_blank" rel="noopener"></a>
       <div class="row"><button class="copy" type="button">COPY LINK</button><a class="open button" target="_blank" rel="noopener">OPEN HERE</a></div>
       <p class="count status"></p>
@@ -192,14 +190,6 @@ body.panel #panel {
       <h2>SLIDER</h2>
       <img class="qr" alt="QR code for the slider">
       <p class="muted">Scan it with a phone, or open the link on any screen. More than one can join.</p>
-      <a class="url" target="_blank" rel="noopener"></a>
-      <div class="row"><button class="copy" type="button">COPY LINK</button><a class="open button" target="_blank" rel="noopener">OPEN HERE</a></div>
-      <p class="count status"></p>
-    </article>
-    <article class="card" data-view="plot">
-      <h2>PLOT SCREEN</h2>
-      <img class="qr" alt="QR code for the plot screen">
-      <p class="muted">Open it in Chrome on the computer with the camera (a big screen): all the postcards, moved by hand.</p>
       <a class="url" target="_blank" rel="noopener"></a>
       <div class="row"><button class="copy" type="button">COPY LINK</button><a class="open button" target="_blank" rel="noopener">OPEN HERE</a></div>
       <p class="count status"></p>
@@ -214,7 +204,7 @@ body.panel #panel {
 
   <section class="block">
     <h2>POSTCARDS</h2>
-    <p>P on the slider brings the postcard up on the screen; once it is signed and uploaded it goes to the plot screen and is saved on this computer. <span id="p-archive"></span></p>
+    <p>P on the slider brings the postcard up on the screen; once it is signed and uploaded it goes into the plot on the screen and is saved on this computer. <span id="p-archive"></span></p>
     <p id="p-folder" class="muted"></p>
     <div class="row">
       <button id="p-choose" type="button" hidden>CHOOSE A FOLDER</button>
@@ -235,6 +225,7 @@ body.panel #panel {
     <h2>APP</h2>
     <p id="p-install-hint" class="muted"></p>
     <div class="row"><button id="p-install" class="red" type="button" hidden>INSTALL ON THIS COMPUTER</button></div>
+    <div id="p-native" class="row" hidden><button id="p-screenwin" class="red" type="button">OPEN THE SCREEN WINDOW</button><span id="p-syphon" class="status"></span></div>
   </section>
 </main>
 

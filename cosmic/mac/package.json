@@ -1,0 +1,17 @@
+{
+  "name": "cosmic-scale",
+  "productName": "Cosmic Scale",
+  "version": "1.0.0",
+  "description": "The Cosmic Scale: control panel and screen, with the screen sent over Syphon",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "node-syphon": "1.5.5"
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  }
+}

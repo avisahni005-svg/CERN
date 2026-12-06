@@ -1,4 +1,4 @@
 node_modules/
-# licensed font, and the single-file build that embeds it
+# licensed font, and the single-file build and Mac app that embed it
 cosmic/fonts/
 cosmic/dist/

@@ -13,14 +13,15 @@
 //         index.html#screen   only the screen (e.g. on a monitor)
 //         index.html#slider   only the slider (e.g. on a touch screen); windows on one computer stay in sync
 //         index.html?panel    the control panel (panel.js), to install as an app on the laptop: links and QR
-//                             codes that open the screen, the slider and the plot screen on any device, over
-//                             the internet (see Link below); it keeps the postcards and saves them on the laptop
-//         index.html#plot     the plot screen (plot.js): every postcard uploaded, moved by hand (camera)
-// Postcard: P → it comes up on the screen to be signed and uploaded (flow.js, Figma 2.2, 2.3)
+//                             codes that open the screen and the slider on any device, over the internet
+//                             (see Link below); it keeps the postcards and saves them on the laptop
+// Postcard: P → it comes up on the screen to be signed and uploaded (flow.js, Figma 2.2, 2.3); UPLOAD → the
+//         plot on the screen (plot.js): every postcard uploaded, moved by hand (camera). Enter → the start
 //         QR code             without the panel, on the screen: it opens the slider on a phone
 //         node server.js      or: serves it on the network, so the screen and the slider can be on different devices
 //                             (e.g. the screen on an iPad, the slider on a laptop): they follow each other through it
 // Keys:   ← → step · + add · − remove the biggest · P postcard · R back to the start · F fullscreen · Esc close the postcard
+//         on the plot: ← → move · Space turn over · V camera · Enter back to the start
 //         Q shows the QR code for the slider
 // Tap:    a small picture on the screen to make it the big one
 
@@ -35,13 +36,17 @@ const FONT = '"Akkurat Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace';
 const IMAGE_DIR = 'images/';
 const MAX_ITEMS = 9;
 const ASPECT = 1540 / 819;    // every picture on the screen has the shape of the big one in Screen 1.1
-const MOVE = 0.85;            // seconds for a picture to move to its new place
+const MOVE = 1.0;             // seconds for a picture to glide to its new place
 
 const font = (px) => `${px}px ${FONT}`;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (p) => p * p * (3 - 2 * p);
 const easeIO = (p) => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
 const smooth = (a, b, x) => ease(clamp((x - a) / (b - a), 0, 1));
+// a critically damped spring from 0 to 1: it sets off softly, moves, and settles without a bump (how things
+// move here: the pictures, the postcard, the plot)
+const GLIDE_W = 7, GLIDE_N = 1 - (1 + GLIDE_W) * Math.exp(-GLIDE_W);
+const glide = (p) => (p <= 0 ? 0 : p >= 1 ? 1 : (1 - (1 + GLIDE_W * p) * Math.exp(-GLIDE_W * p)) / GLIDE_N);
 const mix = (a, b, k) => a + (b - a) * k;
 const mixRect = (a, b, k) => a.map((v, i) => mix(v, b[i], k));
 const hash = (x, y) => {
@@ -94,7 +99,7 @@ const START = {
 
 const App = {
   view: 'both',
-  phase: 'intro',  // intro → leaving → main
+  phase: 'intro',  // intro → leaving → main → card (the postcard) → plot → intro
   introT0: 0, leaveT0: 0, mainT0: 0,
   tTarget: 14,     // platelet, as in the design
   tShown: 14,
@@ -544,7 +549,7 @@ function moveTo(o, rect, now) {
   o.t0 = now;
 }
 function stepRect(o, now) {
-  const p = easeIO(clamp((now - o.t0) / 1000 / MOVE, 0, 1));
+  const p = glide(clamp((now - o.t0) / 1000 / MOVE, 0, 1));
   o.cur = mixRect(o.from, o.to, p);
   return p;
 }
@@ -594,6 +599,8 @@ function update(now, dt) {
   App.tShown = Math.abs(d) < 0.0008 ? App.tTarget : App.tShown + d * (1 - Math.exp(-dt * rate));
 
   if (App.phase === 'leaving' && now - App.leaveT0 > LEAVE * 1000) enterMain(now);
+  // the plot with no one there for a while: back to the start
+  if (App.phase === 'plot' && hasScreen() && window.Plot && Plot.idle(now) > Plot.IDLE) { restart(); return; }
   if (App.phase !== 'main') return;
 
   const key = App.pinned.join(',');
@@ -627,6 +634,12 @@ function drawScreen(c, k, now) {
   if (App.phase === 'card') {
     // the postcard (Figma 2.2, 2.3): the screen stays underneath while the cream comes in
     if (Flow.showsMain(now)) drawMain(c, k, now);
+    Flow.draw(c, now);
+    return;
+  }
+  if (App.phase === 'plot') {
+    // uploaded: the plot, with the last of the postcard's boxes going on top
+    if (window.Plot) Plot.draw(c, now);
     Flow.draw(c, now);
     return;
   }
@@ -1170,11 +1183,14 @@ const Link = (() => {
         if (m.bye) { gone(); c.close(); return; }
         if (m.ping) return;
         if (m.hello) {
-          const role = ['screen', 'plot'].includes(m.hello) ? m.hello : 'slider';
+          const role = ['screen', 'plot'].includes(m.hello) ? 'screen' : 'slider';
           roles.set(c, role);
-          if (role !== 'slider') sendFont(c);
-          if (role === 'plot' && window.Panel) Panel.sendArchive((x) => { if (c.open) c.send(x); });
-          if (!panel) toast(role === 'screen' ? 'A SCREEN JOINED' : role === 'plot' ? 'A PLOT SCREEN JOINED' : 'A SLIDER JOINED');
+          if (role === 'screen') {
+            sendFont(c);
+            // the screen's plot: every postcard so far
+            if (window.Panel) Panel.sendArchive((x) => { if (c.open) c.send(x); });
+          }
+          if (!panel) toast(role === 'screen' ? 'A SCREEN JOINED' : 'A SLIDER JOINED');
           return;
         }
         if (m.print) {
@@ -1226,7 +1242,7 @@ const Link = (() => {
         if (m.hub) {
           hub = m.hub;
           // what the others were doing: a screen keeps to its start screen, with nothing added
-          if (App.view === 'screen' || App.view === 'plot') m = { t: m.t };
+          if (App.view === 'screen') m = { t: m.t };
         }
         if (m.font) { takeFont(m.font); return; }
         if (m.archive) { if (window.Plot) Plot.takeArchive(m.archive); return; }
@@ -1329,12 +1345,15 @@ function receive(msg) {
   }
   // the screen leaves the start only when it is touched itself
   if (msg.phase === 'main' && App.phase === 'intro' && !hasScreen()) leaveIntro(now);
+  if (msg.phase) App.screenPhase = msg.phase;
   if (msg.phase === 'intro') enterIntro(now);
+  // the screen went on to the plot: the slider keeps waiting until the start comes back
+  if (msg.phase === 'plot' && !hasScreen()) { App.flowOn = true; clearTimeout(App.flowTimer); updateButtons(); }
   if (msg.card && typeof msg.card === 'object') openCard(msg.card);
   if (msg.cardDone) closeCard();
   if (msg.upload && typeof msg.upload === 'object') {
     if (window.Panel) Panel.upload(msg.upload);
-    if (window.Plot) Plot.add(msg.upload, true);
+    if (window.Plot) Plot.add(msg.upload);
   }
   if (typeof msg.remove === 'string' && window.Plot) Plot.remove(msg.remove);
   if (typeof msg.pick === 'string') pickUp(msg.pick, now);
@@ -1412,19 +1431,27 @@ function tileAt(x, y) {
 canvas.addEventListener('pointerdown', (e) => {
   if (App.phase === 'intro') { goFullscreen(); start(); return; }
   if (App.phase === 'card') { Flow.tap(...screenPoint(e)); return; }
+  if (App.phase === 'plot') {
+    if (window.Plot) { canvas.setPointerCapture(e.pointerId); Plot.pointerDown(screenPoint(e)[0]); }
+    return;
+  }
   if (App.phase !== 'main') return;
   const slug = tileAt(...screenPoint(e));
   if (slug) { pickUp(slug); send({ pick: slug, pinned: App.pinned, t: App.tTarget }); }
 });
+const plotUp = () => { if (App.phase === 'plot' && window.Plot) Plot.pointerUp(); };
+canvas.addEventListener('pointerup', plotUp);
+canvas.addEventListener('pointercancel', plotUp);
 canvas.addEventListener('pointermove', (e) => {
+  if (App.phase === 'plot') { if (window.Plot) Plot.pointerMove(screenPoint(e)[0]); return; }
   canvas.style.cursor = App.phase === 'main' && tileAt(...screenPoint(e)) ? 'pointer' : '';
 });
 
 // the screen fills the display (browsers allow it only from a touch or a click)
-function goFullscreen() {
+function goFullscreen(toggle) {
   if (App.view !== 'screen') return;
   const el = document.documentElement;
-  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  if (document.fullscreenElement || document.webkitFullscreenElement) { if (toggle) document.exitFullscreen?.(); return; }
   const go = el.requestFullscreen || el.webkitRequestFullscreen;
   if (go) try { const r = go.call(el); if (r && r.catch) r.catch(() => {}); } catch (e) { /* not allowed here */ }
 }
@@ -1433,6 +1460,7 @@ function goFullscreen() {
 let wheelTimer = 0;
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
+  if (App.phase === 'plot' && window.Plot) { Plot.wheel(e.deltaY + e.deltaX); return; }
   if (App.phase !== 'main') return;
   setTarget(App.tTarget + (e.deltaY + e.deltaX) * 0.004);
   clearTimeout(wheelTimer);
@@ -1440,9 +1468,17 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 
 window.addEventListener('keydown', (e) => {
-  if (e.metaKey || e.ctrlKey || e.altKey || App.view === 'panel' || App.view === 'plot') return;
+  if (e.metaKey || e.ctrlKey || e.altKey || App.view === 'panel') return;
   if (e.target && e.target.closest && e.target.closest('input, textarea')) return; // typing a name or message
   if (App.phase === 'card') { if (e.key === 'Escape') Flow.close(); return; }
+  if (App.phase === 'plot') {
+    // Enter: back to the start (a key held down doesn't start it again too)
+    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); if (!e.repeat) restart(); return; }
+    if (e.key === 'f' || e.key === 'F') { goFullscreen(true); return; }
+    if (window.Plot && Plot.key(e)) e.preventDefault();
+    return;
+  }
+  if (e.repeat && (e.key === ' ' || e.key === 'Enter')) return;
   if (App.phase === 'intro' && hasScreen() && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); goFullscreen(); start(); return; }
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   if (step) { e.preventDefault(); if (App.phase === 'main') setTarget(Math.round(App.tTarget) + step); }
@@ -1462,13 +1498,12 @@ window.addEventListener('keydown', (e) => {
 const GAP = 40; // between the two when both are on one page (Figma units)
 
 function layout() {
-  const v = (location.hash || '').replace('#', '');
-  App.view = Link.panel ? 'panel' : ['screen', 'slider', 'plot'].includes(v) ? v : Link.guest ? 'slider' : 'both';
+  let v = (location.hash || '').replace('#', '');
+  if (v === 'plot') v = 'screen'; // the plot is on the screen now
+  App.view = Link.panel ? 'panel' : ['screen', 'slider'].includes(v) ? v : Link.guest ? 'slider' : 'both';
   document.body.classList.toggle('panel', App.view === 'panel');
-  document.body.classList.toggle('plot', App.view === 'plot');
-  if (App.view === 'panel' || App.view === 'plot') {
+  if (App.view === 'panel') {
     canvas.style.display = slider.style.display = 'none';
-    if (App.view === 'plot' && window.Plot) Plot.layout();
     return;
   }
   if (App.view !== 'slider' && !App.loadingAll) { App.loadingAll = true; loadItems(); }
@@ -1511,6 +1546,7 @@ function layout() {
   const cw = Math.round(SW * App.k), ch = Math.round(SH * App.k);
   if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
   if (window.Flow) Flow.place();
+  if (window.Plot && App.ready) Plot.layout();
 }
 window.addEventListener('resize', layout);
 window.addEventListener('hashchange', layout);
@@ -1526,7 +1562,7 @@ function frame(now) {
   if (App.view === 'screen' || App.view === 'both') drawScreen(ctx, App.k, now);
   // the page around the screen takes the frame's colour, so the screen looks full-bleed
   if (App.view === 'screen') {
-    const bg = App.phase === 'card' ? Flow.bg(now) : '#000';
+    const bg = App.phase === 'card' || App.phase === 'plot' ? Flow.bg(now) : '#000';
     if (bg !== App.pageBg) { document.body.style.background = App.pageBg = bg; }
   }
   requestAnimationFrame(frame);
