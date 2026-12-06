@@ -15,7 +15,7 @@ when it asks.
   the Syphon sources (Media → Syphon). The panel shows whether it is being sent and received. The picture is as
   big as the screen window (in real pixels): full screen on a display, or **Screen → 1680 × 1289 Pixels**. It keeps
   sending while other windows cover it, not while it is minimised. Menu **Syphon**: on/off, and, should MadMapper
-  show it upside down or with red and blue swapped, **Flip Upside Down** / **Swap Red and Blue**.
+  show it upside down, **Flip Upside Down** (**Swap Red and Blue** is only for a Syphon app that shows red as blue).
 - Postcards go into **Pictures/Cosmic Scale Postcards** (**Choose another folder** in the panel). The font is
   inside the app when `fonts/AkkuratMonoLL-Regular.otf` was there at build time (never share that build).
 - The screen window uses the Mac's camera for the hands in the plot. The iPad and phones still join with the QR

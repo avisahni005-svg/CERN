@@ -38,10 +38,12 @@ protocol.registerSchemesAsPrivileged([{
 const SETTINGS = path.join(app.getPath('userData'), 'settings.json');
 const settings = {
   folder: path.join(app.getPath('pictures'), 'Cosmic Scale Postcards'),
-  syphon: true, flip: false, swap: false,
+  syphon: true, flip: false,
+  raw: false, // true: send the frames as they come (blue first), not turned into red first
   screen: null, screenFull: false,
 };
 try { Object.assign(settings, JSON.parse(fs.readFileSync(SETTINGS, 'utf8'))); } catch (e) { /* first run */ }
+delete settings.swap; // the first version's setting: red and blue are now right by default
 let saveTimer = null;
 function saveSettings() {
   clearTimeout(saveTimer);
@@ -114,7 +116,7 @@ function onFrame(image) {
     if (cw < 16 || ch < 16) { x0 = 0; y0 = 0; cw = w; ch = h; }
   }
   let data = bmp;
-  if (x0 || y0 || cw !== w || ch !== h) {
+  if (x0 || y0 || cw !== w || ch !== h || bmp.byteOffset % 4) {
     const need = cw * ch * 4;
     if (!out.buf || out.buf.length !== need) out.buf = Buffer.allocUnsafe(need);
     for (let y = 0; y < ch; y++) {
@@ -123,7 +125,14 @@ function onFrame(image) {
     }
     data = out.buf;
   }
-  if (settings.swap) for (let i = 0; i < data.length; i += 4) { const t = data[i]; data[i] = data[i + 2]; data[i + 2] = t; }
+  // the frame is blue, green, red (BGRA); Syphon reads red, green, blue (RGBA): swap red and blue, four bytes at a time
+  if (!settings.raw) {
+    const px = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+    for (let i = 0; i < px.length; i++) {
+      const p = px[i];
+      px[i] = (p & 0xff00ff00) | ((p & 0xff) << 16) | ((p >>> 16) & 0xff);
+    }
+  }
   try {
     server.publishImageData(new Uint8ClampedArray(data.buffer, data.byteOffset, data.length),
       { x: 0, y: 0, width: cw, height: ch }, { width: cw, height: ch }, settings.flip);
@@ -265,7 +274,7 @@ function menu() {
       submenu: [
         { label: 'Send the Screen over Syphon', type: 'checkbox', checked: settings.syphon, click: toggle('syphon', (on) => (on ? startSyphon() : stopSyphon())) },
         { label: 'Flip Upside Down', type: 'checkbox', checked: settings.flip, click: toggle('flip') },
-        { label: 'Swap Red and Blue', type: 'checkbox', checked: settings.swap, click: toggle('swap') },
+        { label: 'Swap Red and Blue', type: 'checkbox', checked: settings.raw, click: toggle('raw') },
       ],
     },
     { role: 'windowMenu' },
