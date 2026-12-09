@@ -16,7 +16,7 @@ const Link = (() => {
   let room = join;
   let peer = null, host = null, online = false, tries = 0;
   const conns = new Set();
-  const lastSeen = { bc: 0, peer: 0 };
+  const lastSeen = { bc: -1e9, peer: -1e9 }; // never, until the other side is heard
   let bc = null, local = null;
   let fontB64 = null;
 
@@ -132,11 +132,11 @@ const Link = (() => {
       return { toLaptop: (m) => setTimeout(() => a(m), 0), toIpad: (m) => setTimeout(() => b(m), 0) };
     },
     send,
+    // the other side is there: its heartbeat (every 2.5 s, even when nothing happens) came lately
     get other() {
       const now = performance.now();
-      if (role === 'laptop' && [...conns].some((c) => c.open)) return true;
-      if (role === 'ipad' && host && host.open) return true;
-      return now - lastSeen.bc < 4500;
+      const open = role === 'laptop' ? [...conns].some((c) => c.open) : !!(host && host.open);
+      return (open && now - lastSeen.peer < 8000) || now - lastSeen.bc < 4500;
     },
     get online() { return online && !!peer && !peer.disconnected; },
     get room() { return room; },

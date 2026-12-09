@@ -5,8 +5,8 @@
 //   1.2  the two dots split into four, the instructions roll in
 //   1.3  the scale: the object the fingers are on, big, with the ruler, its size and its story
 //   1.4  the first one kept on one side, the one the fingers are on on the other (the smaller on the left)
-//   1.5  the postcards; 1.6 the new one comes up into the middle (the iPad shows 2.7). 15 s with nobody
-//        at the postcards → the start (1.1 + 2.1); a tap on 2.7 → 1.2 again
+//   1.5  the postcards; 1.6 the new one comes up into the middle (the iPad shows 2.7, and its camera
+//        moves them); a tap on 2.7 → 1.2 again. The laptop's own camera is not used.
 
 'use strict';
 
@@ -34,16 +34,16 @@ const Laptop = (() => {
       phase: null, t0: 0, lastRoll: 0,
       ruler: { t0: 0, out: 0, a: 0 },
       cream: 0, creamTarget: 0,
-      lastTouch: 0,           // when the postcards last told the story someone is there
       pendingRec: null, arrived: new Set(),
       qr: null, qrA: 0, qrForce: null,
+      // the QR code shows only until the iPad has joined (or the story has run) once, ever; ⌘K / Q still show it
+      qrDone: (() => { try { return localStorage.getItem('cosmic2-qr-done') === '1'; } catch (e) { return false; } })(),
       sides: null,
     };
     // the story: the iPad's (as told), or this one's own when no iPad is there
     let mirror = { phase: 'idle', t0: performance.now(), idx: START_INDEX, a: null, rec: null };
-    let heard = -1e9;
     const own = standalone ? new Story((m) => takeOwn(m)) : null;
-    const ipadHere = () => !standalone || (Link.other && performance.now() - heard < 8000);
+    const ipadHere = () => !standalone || Link.other; // the iPad's heartbeat, not only its story messages
     const story = () => (ipadHere() || !own ? mirror : { phase: own.phase, t0: own.t0, idx: own.idx, a: own.a, rec: own.rec });
 
     function takeOwn(m) { if (!ipadHere()) apply(m, true); }
@@ -51,7 +51,7 @@ const Laptop = (() => {
     // a message from the iPad
     function take(m) {
       if (!m) return;
-      heard = performance.now();
+      if ('hand' in m) { if (v.phase === 'space') Space.handFromIpad(m.hand); return; }
       apply(m, false);
     }
     function apply(m, mine) {
@@ -207,8 +207,6 @@ const Laptop = (() => {
       if (own && !ipadHere()) own.tick(now);
       const s = story();
 
-      // someone is at the postcards (a hand, a key, the mouse): the story waits (15 s without → the start)
-      if (v.phase === 'space' && (Space.idle(now) < 1.2 || Space.entering) && now - v.lastTouch > 1000) { v.lastTouch = now; input('touch'); }
       const want = wanted();
       if (want !== v.phase) enter(want, now);
       else if (v.phase === 'space' && s.phase === 'card' && s.rec && (!v.pendingRec || v.pendingRec.id !== s.rec.id) && !v.arrived.has(s.rec.id)) v.pendingRec = s.rec;
@@ -287,7 +285,12 @@ const Laptop = (() => {
 
     function drawQR(c, now, dt) {
       if (!standalone) return;
-      const want = v.qrForce !== null ? v.qrForce : v.phase === 'idle' && !ipadHere() && Link.online;
+      if (!v.qrDone && (ipadHere() || (v.phase && v.phase !== 'idle'))) {
+        v.qrDone = true;
+        try { localStorage.setItem('cosmic2-qr-done', '1'); } catch (e) { /* fine */ }
+      }
+      if (v.qrForce && v.phase !== 'idle') v.qrForce = null;
+      const want = v.qrForce !== null ? v.qrForce : !v.qrDone && v.phase === 'idle' && Link.online;
       v.qrA = follow(v.qrA, want ? 1 : 0, 5, dt);
       if (v.qrA < 0.01) return;
       if (!v.qr && typeof qrcode !== 'undefined') v.qr = makeQR(Link.ipadUrl());
@@ -329,7 +332,6 @@ const Laptop = (() => {
       if (kind === 'pinch') own.pinch(now);
       if (kind === 'step') own.step(d, now);
       if (kind === 'reset') own.reset(now);
-      if (kind === 'touch') own.touch(now);
     }
     function key(e) {
       if (e.key === 'q' || e.key === 'Q') { v.qrForce = v.qrForce === null ? !(v.qrA > 0.5) : null; return true; }

@@ -6,8 +6,8 @@
 //   pair    2.3 + 1.4   the first is kept, the fingers choose the second; a pinch →
 //   card    2.4 → 2.5 → 2.6 + 1.5   the postcard, its back after 3 s, and up off the iPad onto
 //                       the laptop's postcards
-//   done    2.7 + 1.6   MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART: a tap → howto again;
-//                       15 s with nobody at the laptop's postcards → idle (1.1 + 2.1)
+//   done    2.7 + 1.6   MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART: the iPad's camera moves the
+//                       laptop's postcards; it stays until a tap → howto again
 
 'use strict';
 
@@ -16,7 +16,6 @@ const STORY = {
   idleIn: 45,                // seconds with no hands in 2.3 → back to the start
   card: { in: [0.15, 1.35], flip: [3, 4], leave: [5.2, 6.5], end: 6.9 },
   arrive: 5.45,              // seconds into the card: it comes up onto the laptop
-  laptopIdle: 15,            // seconds of nobody at the laptop's postcards (2.7 + 1.6) → the start
 };
 
 class Story {
@@ -73,7 +72,6 @@ class Story {
     const age = this.age(now);
     if (this.phase === 'howto' && age > STORY.howto) this.go('browse', now);
     else if (this.phase === 'card' && age > STORY.card.end) this.go('done', now);
-    else if (this.phase === 'done' && (now - this.lastInput) / 1000 > STORY.laptopIdle) this.go('idle', now);
     else if ((this.phase === 'browse' || this.phase === 'pair') && (now - this.lastInput) / 1000 > STORY.idleIn) this.go('idle', now);
   }
   reset(now) { this.go('idle', now); }

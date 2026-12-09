@@ -10,19 +10,21 @@ Built from the Figma board *Cosmic Scale (Copy)*. Two screens tell one story:
 | Index fingers apart / together | bigger / smaller objects | |
 | Pinch | 1.4 the first object stays, the second one next to it | the first object is locked (shown at the bottom) |
 | Pinch again | 1.5 the postcards space; the new card comes up from below at about 5.5 s | 2.4 the postcard (text) → after 3 s it flips (2.5, the pictures) → it leaves upwards (2.6) |
-| | 1.6 the postcards: a hand moves them, a fist turns one over | 2.7 MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART |
+| | 1.6 the postcards: the hand in front of the iPad swipes them, a fist turns one over | 2.7 MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART (its camera follows the hand) |
 | Tap 2.7 | 1.2 again | 2.2 again |
-| 15 s with no hand or key at the postcards | back to 1.1 | back to 2.1 |
+
+2.7 and the postcards stay until someone taps the iPad (no timer). Only the iPad's camera is used.
 
 The postcard text uses the two objects chosen (the bigger first), their ratio and the date and time. Every
-postcard is kept on the laptop and saved as two PNGs (front and back, 300 dpi). In the postcards space a hand to
-the right carries the cards to the right, to the left the other way, faster the further out; the middle slows
-them down and the nearest one comes to rest; a fist turns it over. With no hand they drift along by themselves
-and now and then one turns over (at most two at a time).
+postcard is kept on the laptop and saved as two PNGs (front and back, 300 dpi). In the postcards space the row
+drifts slowly from left to right, round and round. A hand in front of the iPad swipes it: the row follows the
+hand across; a still hand holds it and the nearest card settles in the middle; let go and it glides on and fades
+back into the drift. A fist turns the middle card over. Now and then a card turns over by itself (two at most).
+A new postcard comes in by opening a gap in the middle, then rising into it.
 
 On the iPad, pinches only count once hands have been in view for 5 s; the fingers glide through the objects
 rather than jump. Tuning: `IPAD` in `ipad.js` (span, hold, rate, graceMs), `STORY` in `story.js` (timings),
-`HAND`, `DRIFT`, `TURN` in `space.js`.
+`SWIPE`, `DRIFT`, `TURN` in `space.js`.
 
 ## The Mac app (screen 1, with Syphon)
 
@@ -32,7 +34,8 @@ python3 cosmic2/mac/build_mac.py
 
 That makes `cosmic2/dist/Cosmic-Scale-mac-arm64.zip` (Apple Silicon). Unzip it, drag **Cosmic Scale** into
 Applications and open it. It isn't signed by Apple, so the first time macOS stops it: **System Settings → Privacy
-& Security → Open Anyway** (or `xattr -dr com.apple.quarantine "/Applications/Cosmic Scale.app"`). Allow the camera.
+& Security → Open Anyway** (or `xattr -dr com.apple.quarantine "/Applications/Cosmic Scale.app"`). The Mac's
+camera is not used.
 
 - One window, any size: the design scales to fit, the background fills the rest.
 - **Syphon:** the whole window is sent as **Cosmic Scale** (MadMapper: Media → Syphon). Its pixels are the
@@ -46,7 +49,8 @@ Applications and open it. It isn't signed by Apple, so the first time macOS stop
 
 ## The iPad (screen 2)
 
-1. On 1.1 the laptop shows a QR code while no iPad is connected (**Screen → Show or Hide the iPad's QR Code**,
+1. On 1.1 the laptop shows a QR code the first time, until the iPad has joined; after that never by itself
+   (**Screen → Show or Hide the iPad's QR Code**,
    or Q). Scan it with the iPad: it opens `https://avisahni005-svg.github.io/CERN/cosmic2/?ipad&join=<room>`.
    The room stays the same, so the link and QR code keep working.
 2. Share → **Add to Home Screen**, then open it from there. Allow the camera. A tap anywhere puts it in full
@@ -68,7 +72,7 @@ Serve the folder (`cd cosmic2 && python3 -m http.server 8000`) and open:
 
 - **Story** (either screen): Enter = tap · ← → = smaller / bigger · Space or P = pinch · Esc = back to the start ·
   F = full screen · Q = QR code
-- **Postcards space:** ← → move · Space turn the middle card · V camera picture · S save the last postcard again ·
+- **Postcards space:** ← → move · Space turn the middle card · S save the last postcard again ·
   Enter or R back to the start · Shift+Delete removes the middle postcard
 - **iPad without hands:** two fingers on the box set the distance, a tap in the box pinches.
 

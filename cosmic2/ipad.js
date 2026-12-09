@@ -172,6 +172,7 @@ const Ipad = (() => {
         story.touch(now);
       }
       const settled = v.handsSince !== null && now - v.handsSince >= IPAD.graceMs;
+      if (ph === 'done') { handToLaptop(list, now); return; }
       if (ph !== 'browse' && ph !== 'pair') { v.pinchN = 0; return; }
       const a = hands.aspect();
       const ratios = list.map((h) => Hands.pinchRatio(h.lm, a));
@@ -201,6 +202,28 @@ const Ipad = (() => {
       }
       v.hist.push([now, story.idx]);
       while (v.hist.length && v.hist[0][0] < now - 1500) v.hist.shift();
+    }
+
+    // 2.7: the nearest hand (the biggest) goes to the laptop: the middle of the palm (mirrored, 0 → 1 across
+    // the camera) and whether it is a fist
+    function handToLaptop(list, now) {
+      if (now - (v.handSent || 0) < 45) return;
+      v.handSent = now;
+      let best = null, size = 0;
+      list.forEach((h) => {
+        const d = Math.hypot(h.lm[0].x - h.lm[9].x, h.lm[0].y - h.lm[9].y);
+        if (d > size) { size = d; best = h; }
+      });
+      if (!best) {
+        if (now - (v.nullSent || 0) < 150) return;
+        v.nullSent = now;
+        send({ hand: null });
+        return;
+      }
+      const palm = [0, 5, 9, 13, 17].map((i) => best.lm[i]);
+      const x = palm.reduce((a, p) => a + p.x, 0) / palm.length;
+      const y = palm.reduce((a, p) => a + p.y, 0) / palm.length;
+      send({ hand: { x: +x.toFixed(4), y: +y.toFixed(4), fist: !!best.fist } });
     }
 
     // index fingers this far apart (share of the box) → an object. It glides there (at most IPAD.rate
@@ -294,8 +317,8 @@ const Ipad = (() => {
       const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
       last = now;
       if (story) story.tick(now);
-      // hands only matter while choosing (no work for the tracker the rest of the time)
-      const choosing = S().phase === 'howto' || S().phase === 'browse' || S().phase === 'pair';
+      // hands matter while choosing, and on 2.7 (they move the laptop's postcards); no work otherwise
+      const choosing = S().phase === 'howto' || S().phase === 'browse' || S().phase === 'pair' || S().phase === 'done';
       const list = choosing ? hands.poll(now) : null;
       if (list) onHands(list, now, dt);
       dots.step(dt);
