@@ -2,3 +2,5 @@ node_modules/
 # licensed font, and the single-file build and Mac app that embed it
 cosmic/fonts/
 cosmic/dist/
+cosmic2/fonts/
+cosmic2/dist/

@@ -1,0 +1,17 @@
+{
+  "name": "cosmic-scale",
+  "productName": "Cosmic Scale",
+  "version": "2.0.0",
+  "description": "The Cosmic Scale: the laptop screen, sent over Syphon; the iPad joins it",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "dependencies": {
+    "node-syphon": "1.5.5"
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  }
+}
