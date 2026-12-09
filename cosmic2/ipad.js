@@ -8,7 +8,8 @@
 'use strict';
 
 const IPAD = {
-  text: ['USE INDEX FINGERS TO ZOOM IN AND OUR', 'PINCH TO ADD GO AHEAD'],
+  text: ['USE INDEX FINGERS TO ZOOM', 'PINCH TO GO AHEAD'],
+  done: ['MAKE A FIST TO FLIP CARD', 'TAP HERE TO RESTART'], // 2.7, the same places as 2.2
   px: 46.5,
   lines: [602, 690],          // baselines on 2.2
   up: -485,                   // on 2.3 the lines have moved up to 117 and 205
@@ -18,7 +19,12 @@ const IPAD = {
   ring: { x: 840.5, y: 644.5, r: [209, 143] },
   tap: { text: 'Tap to Start', px: 19, lh: 23 },
   // the fingers: index tips this far apart (as a share of the box's width) = the smallest … the biggest
-  span: [0.07, 0.78],
+  span: [0.06, 0.9],
+  hold: 0.85,                 // the fingers must move this many objects' worth before it changes
+  rate: 7,                    // at most this many objects a second, so it glides rather than jumps
+  smooth: 6,                  // how quickly it follows the fingers (lower = calmer)
+  graceMs: 5000,              // no pinches for this long after hands first appear
+  goneMs: 1200,               // hands gone this long = the next ones are new
   pinchOn: 0.3, pinchOff: 0.48, pinchNear: 0.55,
 };
 
@@ -35,7 +41,7 @@ const Ipad = (() => {
       boxT0: 0, boxA: 0,
       faces: null, facesFor: null,
       fx: [], chip: null,
-      dS: null, hist: [], pinchN: 0, latched: false, cool: 0,
+      dS: null, cur: null, hist: [], pinchN: 0, latched: false, cool: 0, handsSince: null, handsLast: 0,
       touches: new Map(), touchD: null,
       hands: [], seenA: 0,
     };
@@ -65,13 +71,19 @@ const Ipad = (() => {
         texts.set('tap', lineCells(c, T.text, R.x, by, T.px), RED, SPEED.label, (v.ringT0 - now) / 1000 + 0.75, now);
         v.lastRoll = now;
       } else if (phase === 'howto') {
-        v.ringOut = now;
         texts.clear('tap', now);
         v.dy = 0;
-        dots.list = [];
-        setTimeout(() => { if (v.phase === 'howto') dots.set(IPAD.dots.one, { fresh: true }); }, 250);
-        setTimeout(() => { if (v.phase === 'howto') dots.set(IPAD.dots.two); }, 850);
-        IPAD.text.forEach((t, i) => texts.set('l' + i, lineCells(c, t, 840, IPAD.lines[i], IPAD.px), CREAM, SPEED.title, 0.9 + i * 0.12, now));
+        if (prev === 'done') {
+          // from 2.7: the dots stay, the words roll over to the instructions
+          dots.set(IPAD.dots.two);
+          IPAD.text.forEach((t, i) => texts.set('l' + i, lineCells(c, t, 840, IPAD.lines[i], IPAD.px), CREAM, SPEED.title, 0.05 + i * 0.12, now));
+        } else {
+          v.ringOut = now;
+          dots.list = [];
+          setTimeout(() => { if (v.phase === 'howto') dots.set(IPAD.dots.one, { fresh: true }); }, 250);
+          setTimeout(() => { if (v.phase === 'howto') dots.set(IPAD.dots.two); }, 850);
+          IPAD.text.forEach((t, i) => texts.set('l' + i, lineCells(c, t, 840, IPAD.lines[i], IPAD.px), CREAM, SPEED.title, 0.9 + i * 0.12, now));
+        }
       } else if (phase === 'browse') {
         if (prev !== 'howto') {
           // straight here (e.g. joined late): the instructions are already up
@@ -92,6 +104,16 @@ const Ipad = (() => {
         dots.clear();
         v.chip = null;
         prepareFaces(S().rec);
+      } else if (phase === 'done') {
+        // 2.7: as 2.2, with what to do at the laptop, and a tap to start again
+        texts.clearAll(now);
+        v.dy = 0;
+        v.chip = null;
+        dots.list = [];
+        setTimeout(() => { if (v.phase === 'done') dots.set(IPAD.dots.one, { fresh: true }); }, 150);
+        setTimeout(() => { if (v.phase === 'done') dots.set(IPAD.dots.two); }, 750);
+        IPAD.done.forEach((t, i) => texts.set('l' + i, lineCells(c, t, 840, IPAD.lines[i], IPAD.px), CREAM, SPEED.title, 0.8 + i * 0.12, now));
+        v.lastRoll = now + 800;
       }
     }
 
@@ -126,6 +148,7 @@ const Ipad = (() => {
       if (m.input === 'pinch') story.pinch(now);
       if (m.input === 'step') story.step(m.d, now);
       if (m.input === 'reset') story.reset(now);
+      if (m.input === 'touch') story.touch(now);
     }
 
     /* ---------- hands ---------- */
@@ -142,7 +165,13 @@ const Ipad = (() => {
       v.hands = list;
       if (!story) return;
       const ph = story.phase;
-      if (list.length) story.touch(now);
+      // new hands: no pinches for the first few seconds (people settle in, and make shapes)
+      if (list.length) {
+        if (v.handsSince === null || now - v.handsLast > IPAD.goneMs) { v.handsSince = now; v.cur = null; v.dS = null; }
+        v.handsLast = now;
+        story.touch(now);
+      }
+      const settled = v.handsSince !== null && now - v.handsSince >= IPAD.graceMs;
       if (ph !== 'browse' && ph !== 'pair') { v.pinchN = 0; return; }
       const a = hands.aspect();
       const ratios = list.map((h) => Hands.pinchRatio(h.lm, a));
@@ -150,7 +179,7 @@ const Ipad = (() => {
       const near = ratios.some((r) => r < IPAD.pinchNear);
       v.pinchN = pinching ? v.pinchN + 1 : 0;
       if (v.latched && ratios.every((r) => r > IPAD.pinchOff)) v.latched = false;
-      if (v.pinchN >= 2 && !v.latched && now > v.cool) {
+      if (v.pinchN >= 2 && !v.latched && now > v.cool && settled) {
         v.latched = true;
         v.cool = now + 1100;
         // the fingers drift as they pinch: keep the object shown just before
@@ -167,41 +196,54 @@ const Ipad = (() => {
         const map = boxMap();
         const [p, q] = [map(list[0].lm[8]), map(list[1].lm[8])];
         const d = Math.hypot(p[0] - q[0], p[1] - q[1]) / IPAD.box[2];
-        v.dS = v.dS == null ? d : follow(v.dS, d, 12, dt);
+        v.dS = v.dS == null ? d : follow(v.dS, d, IPAD.smooth, dt);
         fingersTo(v.dS, now);
       }
       v.hist.push([now, story.idx]);
       while (v.hist.length && v.hist[0][0] < now - 1500) v.hist.shift();
     }
 
-    // index fingers this far apart (share of the box) → an object; a little hysteresis so it holds still
+    // index fingers this far apart (share of the box) → an object. It glides there (at most IPAD.rate
+    // objects a second) and holds still until the fingers move a good step (IPAD.hold)
     function fingersTo(d, now) {
+      const dt = clamp((now - (v.fLast || now - 16)) / 1000, 0.004, 0.1);
+      v.fLast = now;
       const u = clamp((d - IPAD.span[0]) / (IPAD.span[1] - IPAD.span[0]), 0, 1);
       const tf = u * (N - 1);
-      if (Math.abs(tf - story.idx) > 0.62) story.setIndex(Math.round(tf), now);
+      if (v.cur === null) v.cur = story.idx;
+      const step = IPAD.rate * dt;
+      v.cur += clamp(tf - v.cur, -step, step);
+      if (Math.abs(v.cur - story.idx) > IPAD.hold) story.setIndex(Math.round(v.cur), now);
     }
 
     /* ---------- touch, mouse, keys ---------- */
 
     function tap(now) {
       if (!story) { send({ input: 'tap' }); return; }
-      if (story.phase === 'idle') {
+      if (story.phase === 'idle' || story.phase === 'done') {
         hands.start();
         story.tap(now);
       }
     }
+    // full screen (the iPad): asked on every tap until it is; Safari only allows it as a tap ends
+    let fullAsked = 0;
     function goFull() {
-      const el = document.documentElement;
-      if (document.fullscreenElement || document.webkitFullscreenElement) return;
+      if (!PARAMS.has('ipad')) return;
+      const d = document, el = d.documentElement;
+      if (d.fullscreenElement || d.webkitFullscreenElement || performance.now() - fullAsked < 800) return;
       const f = el.requestFullscreen || el.webkitRequestFullscreen;
-      if (f && PARAMS.has('ipad')) { try { const r = f.call(el); if (r && r.catch) r.catch(() => {}); } catch (e) { /* not here */ } }
+      if (!f) return;
+      fullAsked = performance.now();
+      try { const r = f.call(el); if (r && r.catch) r.catch(() => {}); } catch (e) { /* not allowed here */ }
     }
+    canvas.addEventListener('touchend', goFull, { passive: true });
+    canvas.addEventListener('click', goFull);
     canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       const now = performance.now();
       v.touches.set(e.pointerId, stage.toDesign(e.offsetX, e.offsetY));
       const ph = S().phase;
-      if (ph === 'idle') { goFull(); tap(now); return; }
+      if (ph === 'idle' || ph === 'done') { tap(now); return; }
       if (story) story.touch(now);
       v.touchStart = { id: e.pointerId, t: now, at: stage.toDesign(e.offsetX, e.offsetY), moved: 0, n: v.touches.size };
       if (v.touches.size === 2) v.touchD = null;
@@ -232,7 +274,7 @@ const Ipad = (() => {
         if (story) story.pinch(now); else send({ input: 'pinch' });
       }
     };
-    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointerup', (e) => { up(e); goFull(); });
     canvas.addEventListener('pointercancel', up);
 
     function key(e) {
@@ -271,6 +313,7 @@ const Ipad = (() => {
       const c = stage.begin(cream > 0 ? mixColor(BLACK, CREAM, cream) : BLACK);
 
       if (ph === 'idle') drawIdle(c, now);
+      if (ph === 'done' && now - v.lastRoll > 7000) { texts.roll('l0', now); texts.roll('l1', now); v.lastRoll = now; }
       else if (v.ringOut && now - v.ringOut < 900) drawRings(c, now);
 
       // the instructions move up as the box comes in (2.2 → 2.3)

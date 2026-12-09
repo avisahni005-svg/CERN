@@ -6,7 +6,7 @@
 <!-- on the iPad's home screen it opens full screen -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Cosmic Scale">
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="assets/icons/icon-192.png">
@@ -27,6 +27,7 @@ html, body {
   user-select: none;
   overscroll-behavior: none;
 }
+:fullscreen, ::backdrop { background: #000; }
 canvas {
   position: fixed;
   display: none;

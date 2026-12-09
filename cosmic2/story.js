@@ -4,19 +4,19 @@
 //   howto   2.2 + 1.2   the two dots split, the instructions roll in; 5 s later →
 //   browse  2.3 + 1.3   the camera in the box: index fingers apart = bigger, closer = smaller; a pinch →
 //   pair    2.3 + 1.4   the first is kept, the fingers choose the second; a pinch →
-//   card    2.4 → 2.5 → 2.6 + 1.5 → 1.6   the postcard, its back after 5 s, and up off the iPad onto
-//                       the laptop's postcards; then the iPad is back at 2.1 (2.7)
-//
-// The laptop keeps its postcards until 30 s with nobody there, then goes back to 1.1.
+//   card    2.4 → 2.5 → 2.6 + 1.5   the postcard, its back after 3 s, and up off the iPad onto
+//                       the laptop's postcards
+//   done    2.7 + 1.6   MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART: a tap → howto again;
+//                       15 s with nobody at the laptop's postcards → idle (1.1 + 2.1)
 
 'use strict';
 
 const STORY = {
   howto: 5,                  // seconds on 2.2 / 1.2
   idleIn: 45,                // seconds with no hands in 2.3 → back to the start
-  card: { in: [0.15, 1.35], flip: [5, 6], leave: [7.2, 8.5], end: 8.9 },
-  arrive: 7.45,              // seconds into the card: it comes up onto the laptop
-  laptopIdle: 30,            // seconds of nobody at the laptop's postcards → 1.1
+  card: { in: [0.15, 1.35], flip: [3, 4], leave: [5.2, 6.5], end: 6.9 },
+  arrive: 5.45,              // seconds into the card: it comes up onto the laptop
+  laptopIdle: 15,            // seconds of nobody at the laptop's postcards (2.7 + 1.6) → the start
 };
 
 class Story {
@@ -41,7 +41,7 @@ class Story {
     this.emit({ st: this.state(now) });
   }
   tap(now = performance.now()) {
-    if (this.phase === 'idle') this.go('howto', now);
+    if (this.phase === 'idle' || this.phase === 'done') this.go('howto', now);
   }
   setIndex(i, now = performance.now()) {
     i = clamp(Math.round(i), 0, N - 1);
@@ -72,7 +72,8 @@ class Story {
   tick(now = performance.now()) {
     const age = this.age(now);
     if (this.phase === 'howto' && age > STORY.howto) this.go('browse', now);
-    else if (this.phase === 'card' && age > STORY.card.end) this.go('idle', now);
+    else if (this.phase === 'card' && age > STORY.card.end) this.go('done', now);
+    else if (this.phase === 'done' && (now - this.lastInput) / 1000 > STORY.laptopIdle) this.go('idle', now);
     else if ((this.phase === 'browse' || this.phase === 'pair') && (now - this.lastInput) / 1000 > STORY.idleIn) this.go('idle', now);
   }
   reset(now) { this.go('idle', now); }

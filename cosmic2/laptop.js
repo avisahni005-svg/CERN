@@ -5,7 +5,8 @@
 //   1.2  the two dots split into four, the instructions roll in
 //   1.3  the scale: the object the fingers are on, big, with the ruler, its size and its story
 //   1.4  the first one kept on one side, the one the fingers are on on the other (the smaller on the left)
-//   1.5  the postcards; 1.6 the new one comes up into the middle. 30 s with nobody there → 1.1
+//   1.5  the postcards; 1.6 the new one comes up into the middle (the iPad shows 2.7). 15 s with nobody
+//        at the postcards → the start (1.1 + 2.1); a tap on 2.7 → 1.2 again
 
 'use strict';
 
@@ -33,7 +34,7 @@ const Laptop = (() => {
       phase: null, t0: 0, lastRoll: 0,
       ruler: { t0: 0, out: 0, a: 0 },
       cream: 0, creamTarget: 0,
-      spaceDone: false,       // the postcards timed out: 1.1 until the iPad starts again
+      lastTouch: 0,           // when the postcards last told the story someone is there
       pendingRec: null, arrived: new Set(),
       qr: null, qrA: 0, qrForce: null,
       sides: null,
@@ -114,8 +115,7 @@ const Laptop = (() => {
     // what the laptop shows, from the story
     function wanted() {
       const s = story();
-      if (s.phase === 'card') return 'space';
-      if (s.phase === 'idle') return v.phase === 'space' && !v.spaceDone ? 'space' : 'idle';
+      if (s.phase === 'card' || s.phase === 'done') return 'space';
       return s.phase;
     }
 
@@ -126,7 +126,6 @@ const Laptop = (() => {
       const s = story(), c = stage.c;
       const fromSpace = prev === 'space';
       if (fromSpace && phase !== 'space') { Space.hide(now); v.creamTarget = 0; }
-      if (phase !== 'space') v.spaceDone = false;
       const later = fromSpace ? 0.8 : 0;
 
       if (phase === 'idle') {
@@ -188,7 +187,6 @@ const Laptop = (() => {
         v.creamTarget = 1;
         setTimeout(() => { if (v.phase === 'space') Space.show(performance.now()); }, 450);
         if (s.rec) v.pendingRec = s.rec;
-        v.spaceDone = false;
       }
     }
 
@@ -209,8 +207,8 @@ const Laptop = (() => {
       if (own && !ipadHere()) own.tick(now);
       const s = story();
 
-      // the postcards time out
-      if (v.phase === 'space' && !v.spaceDone && s.phase !== 'card' && Space.idle(now) > STORY.laptopIdle && !Space.entering) v.spaceDone = true;
+      // someone is at the postcards (a hand, a key, the mouse): the story waits (15 s without → the start)
+      if (v.phase === 'space' && (Space.idle(now) < 1.2 || Space.entering) && now - v.lastTouch > 1000) { v.lastTouch = now; input('touch'); }
       const want = wanted();
       if (want !== v.phase) enter(want, now);
       else if (v.phase === 'space' && s.phase === 'card' && s.rec && (!v.pendingRec || v.pendingRec.id !== s.rec.id) && !v.arrived.has(s.rec.id)) v.pendingRec = s.rec;
@@ -331,12 +329,13 @@ const Laptop = (() => {
       if (kind === 'pinch') own.pinch(now);
       if (kind === 'step') own.step(d, now);
       if (kind === 'reset') own.reset(now);
+      if (kind === 'touch') own.touch(now);
     }
     function key(e) {
       if (e.key === 'q' || e.key === 'Q') { v.qrForce = v.qrForce === null ? !(v.qrA > 0.5) : null; return true; }
       if (v.phase === 'space') {
         if (Space.key(e)) return true;
-        if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') { v.spaceDone = true; return true; }
+        if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') { input('reset'); return true; }
         if (e.key === 's' || e.key === 'S') { const r = Space.archive[Space.archive.length - 1]; if (r) savePostcard(r, true); return true; }
         return false;
       }

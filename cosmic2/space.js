@@ -1,10 +1,10 @@
 // The postcards on the laptop (Figma 1.5, 1.6): every postcard made so far, scattered on cream, the one in
 // the middle bigger. The new one comes up from the bottom into a gap that opens in the middle.
 //
-// Hands, through the laptop's camera (as in the sketch): a hand to the right moves the postcards from right
-// to left, a hand to the left from left to right, faster the further out it is; towards the middle they
-// slow down and the nearest comes to rest in the middle. A fist turns that one over (its text side) and
-// back; it turns back by itself once it moves on.
+// Hands, through the laptop's camera: a hand to the right moves the postcards from left to right, a hand to
+// the left from right to left, faster the further out it is; towards the middle they slow down and the
+// nearest comes to rest in the middle. A fist turns that one over (its text side) and back; it turns back by
+// itself once it moves on. With no hand they drift along by themselves, and now and then one turns over.
 // Without a camera: drag, the mouse wheel or ← →; a click or Space turns the middle one over.
 // The postcards are kept on the laptop (IndexedDB).
 
@@ -17,11 +17,14 @@ const Space = (() => {
   const ASPECT = CARD.w / CARD.h;
   const WRAP = 10;                         // from this many on, they go round and round
   const OMEGA = 7.5;                       // the spring that brings a card to rest (critically damped)
-  const HAND = { dead: 0.07, full: 0.42, vmax: 3.4, follow: 4 };
+  const HAND = { dead: 0.07, full: 0.4, vmax: 4.8, follow: 3.2 }; // slots a second at the edge; how fast it follows
+  const DRIFT = { v: 0.5, after: 2500, follow: 1.1 };           // no hand: slots a second, after how long, how gently
+  const TURN = { every: [4000, 8000], hold: [3500, 6000], most: 2 }; // the cards that turn over by themselves
+  const SIZE_OVER = 1.5;                   // a card grows to the middle size over this many slots
   const FLIP = 0.72;
 
   let archive = [];                        // ring order: each new one goes in just after the middle one
-  let s = 0, v = 0, tgt = null, lastInput = performance.now(), nextDrift = 0;
+  let s = 0, v = 0, tgt = null, lastInput = performance.now(), driftDir = 1, nextTurn = 0, holdUntil = 0;
   const flips = new Map();
   let entry = null;                        // { t0, k, rec }: the new one coming up from the bottom
   let shown = null;                        // { t0, out }: the space fading in (or out)
@@ -56,16 +59,34 @@ const Space = (() => {
 
   /* ---------- the cards, drawn once each (both faces) ---------- */
 
-  const cache = new Map();
-  let texH = 700;
-  function faces(rec) {
-    let f = cache.get(rec.id);
-    if (f) { cache.delete(rec.id); cache.set(rec.id, f); return f.ready ? f : null; }
-    f = { ready: false };
-    cache.set(rec.id, f);
-    while (cache.size > 40) cache.delete(cache.keys().next().value);
-    cardFaces(rec, texH).then((r) => { f.front = r.front; f.back = r.back; f.ready = true; });
+  // two sizes: 'hi' for the one in the middle, 'lo' for the rest. Asked for ahead of time (the cards about to
+  // come in) and made one at a time, nearest first, so a card never comes in black or holds up a frame.
+  const caches = { hi: new Map(), lo: new Map() };
+  const LIMIT = { hi: 6, lo: 40 };
+  const tex = { hi: 700, lo: 360 };
+  let asked = new Map(), making = false;
+  function faces(rec, tier, prio = 0) {
+    const m = caches[tier], f = m.get(rec.id);
+    if (f) { m.delete(rec.id); m.set(rec.id, f); return f; }
+    const key = tier + rec.id, o = asked.get(key);
+    if (!o || prio < o.prio) asked.set(key, { rec, tier, prio });
     return null;
+  }
+  function makeNext() {
+    if (making || !asked.size) { asked = new Map(); return; }
+    let job = null;
+    asked.forEach((j) => { if (!job || j.prio < job.prio) job = j; });
+    asked = new Map();
+    if (caches[job.tier].has(job.rec.id)) return;
+    making = true;
+    const h = tex[job.tier];
+    cardFaces(job.rec, h).then((r) => {
+      making = false;
+      if (tex[job.tier] !== h) return;
+      const m = caches[job.tier];
+      m.set(job.rec.id, r);
+      while (m.size > LIMIT[job.tier]) m.delete(m.keys().next().value);
+    }, () => { making = false; });
   }
 
   /* ---------- where each card is ---------- */
@@ -81,7 +102,7 @@ const Space = (() => {
   // change from kOld's size and place to k's as they go (gm: 0 → 1).
   function slot(kv, k, kOld = k, gm = 1) {
     const d = kv - s, ad = Math.abs(d);
-    const g = smooth(0, 1, ad);
+    const g = smooth(0, SIZE_OVER, ad);
     const sc = (j) => [SIZES[Math.floor(hash(j, 7) * SIZES.length)], (hash(j, 11) - 0.5) * 60, BANDS[mod(j, 2)] + (hash(j, 13) - 0.5) * 90];
     const A = sc(kOld), B = kOld === k ? A : sc(k), e = easeIO(gm);
     const h = mix(CENTRE_H, mix(A[0], B[0], e), g);
@@ -123,31 +144,56 @@ const Space = (() => {
   const bound = (k) => (wraps() ? k : clamp(k, 0, Math.max(0, archive.length - 1)));
   const restOn = () => bound(Math.round(s + clamp(v * 0.16, -0.6, 0.6)));
 
+  function advance(dt) {
+    s += v * dt;
+    if (!wraps()) {
+      const b = clamp(s, -0.2, Math.max(0, archive.length - 1) + 0.2);
+      if (b !== s) { s = b; v = 0; }
+    }
+  }
   function move(now, dt) {
     if (entry || dragging) return;
     if (hand.seen && !hand.fist && archive.length > 1) {
       const dx = hand.sx - 0.5;
       const m = smooth(HAND.dead, HAND.full, Math.abs(dx));
       if (m > 0) {
-        const want = Math.sign(dx) * HAND.vmax * m;
+        // the hand to the right carries them to the right (and the other way)
+        const want = -Math.sign(dx) * HAND.vmax * m;
         v += (want - v) * (1 - Math.exp(-dt * HAND.follow));
-        s += v * dt;
-        if (!wraps()) { const b = clamp(s, 0, archive.length - 1); if (b !== s) { s = b; v = 0; } }
+        advance(dt);
+        driftDir = Math.sign(v) || driftDir;
         tgt = null;
         return;
       }
-    }
-    // nobody there for a while: one card along every few seconds
-    if (now - lastInput > 12000 && archive.length > 1) {
-      if (now > nextDrift) {
-        let n = Math.round(tgt ?? s) + 1;
-        if (!wraps() && n > archive.length - 1) n = 0;
-        tgt = n; nextDrift = now + 5000;
+    } else if (!hand.seen && archive.length > 1 && now - lastInput > DRIFT.after && now > holdUntil) {
+      // nobody there: they drift along by themselves (back and forth when there are too few to go round)
+      if (!wraps()) {
+        const last = archive.length - 1;
+        if (driftDir > 0 && s > last - 0.4) driftDir = -1;
+        else if (driftDir < 0 && s < 0.4) driftDir = 1;
       }
-    } else nextDrift = now + 2500;
+      v += (driftDir * DRIFT.v - v) * (1 - Math.exp(-dt * DRIFT.follow));
+      advance(dt);
+      tgt = null;
+      return;
+    }
     if (tgt === null) tgt = restOn();
     tgt = bound(tgt);
     spring(dt);
+  }
+
+  // now and then a card turns over by itself, and back again a while later (a few at most)
+  function turnSome(list, now) {
+    if (now < nextTurn || entry) return;
+    nextTurn = now + mix(TURN.every[0], TURN.every[1], Math.random());
+    flips.forEach((f, k) => { if (Math.abs(k - s) > 14) flips.delete(k); });
+    let turned = 0;
+    flips.forEach((f) => { if (f.until && f.to) turned++; });
+    if (turned >= TURN.most) return;
+    const can = list.filter((sl) => !sl.coming && sl.ad < 4.5 && !flips.has(sl.k));
+    if (!can.length) return;
+    const sl = can[Math.floor(Math.random() * can.length)];
+    flips.set(sl.k, { from: false, to: true, t0: now, until: now + FLIP * 1000 + mix(TURN.hold[0], TURN.hold[1], Math.random()) });
   }
 
   /* ---------- drawing ---------- */
@@ -159,8 +205,9 @@ const Space = (() => {
     lastFrame = now;
     track(now);
     move(now, dt);
-    const want = Math.round(Math.min(2000, CENTRE_H * k * 1.05));
-    if (Math.abs(want - texH) > 60) { texH = want; cache.clear(); }
+    const hiH = Math.round(Math.min(2000, CENTRE_H * k * 1.05)), loH = Math.round(clamp(Math.max(...SIZES) * k * 1.05, 200, 900));
+    if (Math.abs(hiH - tex.hi) > 60) { tex.hi = hiH; caches.hi.clear(); }
+    if (Math.abs(loH - tex.lo) > 40) { tex.lo = loH; caches.lo.clear(); }
 
     const sh = shown ? (now - shown.t0) / 1000 : 9;
     const fadeOut = shown && shown.out ? 1 - smooth(0, 0.6, sh) : 1;
@@ -169,7 +216,7 @@ const Space = (() => {
       E = (now - entry.t0) / 1000;
       g = glide(clamp(E / 1.15, 0, 1));
       s = entry.k - 1 + g;
-      if (E > 2.2) { s = tgt = entry.k; v = 0; entry = null; g = 1; }
+      if (E > 2.2) { s = tgt = entry.k; v = 0; entry = null; g = 1; holdUntil = now + 5000; } // the new one stays a moment
     }
     const n = archive.length;
     if (n) {
@@ -183,6 +230,9 @@ const Space = (() => {
       }
       if (entry) list.push({ ...slot(entry.k, entry.k), coming: true });
       list.sort((a, b) => (a.coming ? 1 : b.coming ? -1 : b.ad - a.ad));
+      // the ones about to come in, ready before they do
+      for (let j = Math.floor(s) - R - 4; j <= Math.ceil(s) + R + 4; j++) { const r = recAt(j); if (r) faces(r, 'lo', Math.abs(j - s) + 1); }
+      if (!shown || !shown.out) turnSome(list, now);
       list.forEach((sl) => {
         const rec = recAt(sl.k);
         let { x, y, w, h } = sl;
@@ -201,20 +251,24 @@ const Space = (() => {
         }
         if (alpha <= 0.002 || x + w / 2 < view.x0 - 20 || x - w / 2 > view.x1 + 20) return;
         const f = flips.get(sl.k);
-        if (f && sl.ad > 0.5 && f.to && now - f.t0 > FLIP * 1000) flips.set(sl.k, { from: true, to: false, t0: now });
+        // turned over: back again when its time is up (by itself) or once it has moved on (by a fist)
+        if (f && f.to && now - f.t0 > FLIP * 1000 && (f.until ? now > f.until : sl.ad > 0.5)) flips.set(sl.k, { from: true, to: false, t0: now });
         else if (f && !f.to && now - f.t0 > FLIP * 1000) flips.delete(sl.k);
         const { text, sx, lift } = faceNow(sl.k, now);
-        const tex = faces(rec);
+        const big = sl.coming || sl.ad < 1.25;
+        const tx = (big && faces(rec, 'hi', sl.ad)) || faces(rec, 'lo', sl.ad);
         c.globalAlpha = alpha;
         c.save();
         c.translate(x, y);
         c.scale(Math.max(0.01, sx) * lift, lift);
-        if (tex) c.drawImage(text ? tex.front : tex.back, -w / 2, -h / 2, w, h);
+        if (tx) c.drawImage(text ? tx.front : tx.back, -w / 2, -h / 2, w, h);
         else { c.fillStyle = BLACK; c.fillRect(-w / 2, -h / 2, w, h); }
         c.restore();
       });
       c.globalAlpha = 1;
     }
+
+    makeNext();
 
     // the hand, where the camera sees it: a red ring that closes to a dot for a fist
     hand.seenA = follow(hand.seenA, hand.seen ? 1 : 0, 8, dt);
@@ -326,6 +380,7 @@ const Space = (() => {
     lastInput = now;
     lastFrame = 0;
     flips.clear();
+    nextTurn = now + 3500;
     s = tgt = bound(Math.round(s));
     v = 0;
     cam.start();
