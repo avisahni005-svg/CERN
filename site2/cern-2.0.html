@@ -85,7 +85,9 @@ img { display: block; max-width: 100%; }
   width: calc(var(--u) * 1109); max-width: calc(100% - 32px); text-align: center;
   font: 400 max(54px, calc(var(--u) * 168)) / .774 var(--serif); letter-spacing: -.01em; color: var(--red);
 }
-#circles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: exclusion; }
+#circles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* the canvas draws the headline itself (so rings can cut through it); the real h1 stays for screen readers and selection */
+.hero.canvas-text h1 { color: transparent; }
 
 /* ---------- science (staggered) ---------- */
 .science { padding-top: calc(var(--u) * 78); }
@@ -394,12 +396,18 @@ const R0 = 13.88, T0 = 2.13;                      // circle radius and ring widt
 // Final circle settings (tuned with the settings panel, now removed)
 const S = {
   thick: 1.8, size: 0.95, scale: 0.84, offX: 0, offY: 0, radius: 390, chaos: 0.1, stretch: 0.5, spring: 0.3,
-  pad: 6, onlyOver: true, invert: false, color: '#00ffff', blend: 'exclusion', noiseOn: false, seed: 155629692,
+  pad: 6, onlyOver: true, noiseOn: false, seed: 155629692,
 };
 
 const hero = document.getElementById('hero');
 const cv = document.getElementById('circles');
 const ctx = cv.getContext('2d');
+const heroTitle = hero.querySelector('h1');
+const RED = getComputedStyle(document.documentElement).getPropertyValue('--red').trim() || '#ff0000';
+// offscreen layers: the headline, and the rings; rings are XORed onto the headline so overlaps reveal the photo
+const textCv = document.createElement('canvas'), tctx = textCv.getContext('2d');
+const ringCv = document.createElement('canvas'), rctx = ringCv.getContext('2d');
+let dpr = 1;
 const mouse = { x: 0, y: 0, on: false, hit: false };
 let W = 0, H = 0, K = 1, R = R0, circles = [], mask = null, frame = 0, running = false, visible = true;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -445,9 +453,9 @@ function noise(x, y, z) {
 function layout() {
   const r = hero.getBoundingClientRect();
   W = r.width; H = r.height;
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  for (const c of [cv, textCv, ringCv]) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  paintTitle(r);
 
   let k0, cx, cy;
   if (W >= 760) {                         // desktop: same spot as the Figma frame
@@ -488,8 +496,32 @@ function layout() {
   }
   mask = { cell, cols, rows, m };
 
-  cv.style.mixBlendMode = S.blend;
   draw();
+}
+
+/* draw the h1 into the text layer word by word, at the exact spots the browser laid it out */
+function paintTitle(heroRect) {
+  tctx.setTransform(1, 0, 0, 1, 0, 0);
+  tctx.clearRect(0, 0, textCv.width, textCv.height);
+  const cs = getComputedStyle(heroTitle);
+  const font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  if (!document.fonts.check(font)) { hero.classList.remove('canvas-text'); return; } // wait for EB Garamond
+  tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  tctx.font = font;
+  if ('letterSpacing' in tctx) tctx.letterSpacing = cs.letterSpacing;
+  tctx.fillStyle = RED;
+  tctx.textBaseline = 'alphabetic';
+  const ascent = tctx.measureText('Hg').fontBoundingBoxAscent;
+  const range = document.createRange();
+  const walker = document.createTreeWalker(heroTitle, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walker.nextNode());) {
+    for (const m of node.data.matchAll(/\S+/g)) {
+      range.setStart(node, m.index); range.setEnd(node, m.index + m[0].length);
+      const b = range.getClientRects()[0];
+      if (b) tctx.fillText(m[0], b.left - heroRect.left, b.top - heroRect.top + ascent);
+    }
+  }
+  hero.classList.add('canvas-text');
 }
 
 function overGraphic(x, y) {
@@ -545,13 +577,20 @@ function circlePath(p) {
 }
 
 function draw() {
-  ctx.clearRect(0, 0, W, H);
-  ctx.save();
-  ctx.globalCompositeOperation = S.invert ? 'difference' : 'source-over';
-  ctx.lineWidth = Math.max(0.75, S.thick * (K / S.scale));
-  ctx.strokeStyle = S.color;
-  for (const p of circles) ctx.stroke(circlePath(p));
-  ctx.restore();
+  // rings on their own layer first, so rings crossing each other stay solid
+  rctx.setTransform(1, 0, 0, 1, 0, 0);
+  rctx.clearRect(0, 0, ringCv.width, ringCv.height);
+  rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  rctx.lineWidth = Math.max(0.75, S.thick * (K / S.scale));
+  rctx.strokeStyle = RED;
+  for (const p of circles) rctx.stroke(circlePath(p));
+  // headline, then rings XORed on top: where a ring meets a letter both cancel and the photo shows through
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.drawImage(textCv, 0, 0);
+  ctx.globalCompositeOperation = 'xor';
+  ctx.drawImage(ringCv, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
 }
 
 function tick() {
@@ -575,6 +614,8 @@ hero.addEventListener('pointermove', (e) => {
 hero.addEventListener('pointerleave', () => { mouse.on = false; });
 hero.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') mouse.on = false; });
 new ResizeObserver(() => layout()).observe(hero);
+document.fonts.ready.then(() => layout());
+document.fonts.addEventListener('loadingdone', () => layout());
 // keep the sticky band right under the header, whatever height the header has at this width
 const siteHead = document.querySelector('.site-head');
 new ResizeObserver(() => document.documentElement.style.setProperty('--head-h', siteHead.offsetHeight + 'px')).observe(siteHead);
