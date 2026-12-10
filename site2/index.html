@@ -10,8 +10,6 @@
   --cream: #fafaed;
   --ink: #000000;
   --muted: #5c5a4f;
-  --panel: rgba(20, 20, 20, .94);
-  --panel-fg: #eeeeea;
   --mono: 'Akkurat Mono LL', 'Akkurat Mono', 'IBM Plex Mono', ui-monospace, Menlo, monospace;
   --serif: 'EB Garamond', Garamond, 'Times New Roman', serif;
   color-scheme: light;
@@ -83,7 +81,6 @@ img { display: block; max-width: 100%; }
   font: 400 max(54px, calc(var(--u) * 168)) / .774 var(--serif); letter-spacing: -.01em; color: var(--red);
 }
 #circles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: exclusion; }
-#ref { position: absolute; pointer-events: none; opacity: .5; display: none; }
 
 /* ---------- science (staggered) ---------- */
 .science { padding-top: calc(var(--u) * 78); }
@@ -232,30 +229,6 @@ a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--c
 .to-list { padding-top: calc(var(--u) * 40); }
 .to-list .pill { grid-column: 2 / 4; }
 
-/* ---------- circle settings panel (temporary) ---------- */
-#gui-toggle {
-  position: fixed; z-index: 40; right: max(12px, env(safe-area-inset-right, 0px)); bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  background: var(--panel); color: var(--panel-fg); border-radius: 18px; padding: 8px 14px; font: 12px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase;
-}
-#gui {
-  position: fixed; z-index: 41; right: max(12px, env(safe-area-inset-right, 0px)); bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 42px);
-  width: 268px; max-height: calc(100% - 180px); overflow: auto; padding: 14px;
-  background: var(--panel); color: var(--panel-fg); border-radius: 10px; font: 12px/1.3 system-ui, sans-serif;
-}
-#gui h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
-#gui .sl { display: grid; grid-template-columns: 1fr auto; margin: 7px 0; }
-#gui .sl input { grid-column: 1 / 3; width: 100%; accent-color: #ff3b3b; }
-#gui output { color: #9a9a95; font-variant-numeric: tabular-nums; }
-#gui .ck { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
-#gui .rowc { display: grid; grid-template-columns: 1fr 28px 74px; gap: 6px; align-items: center; margin: 6px 0; }
-#gui input[type=color] { width: 28px; height: 22px; padding: 0; border: 0; background: none; }
-#gui input[type=text], #gui select, #gui textarea { width: 100%; background: #0d0d0d; color: var(--panel-fg); border: 1px solid #444; padding: 3px 4px; font: 11px/1.3 ui-monospace, monospace; border-radius: 3px; }
-#gui .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
-#gui .btns button { background: #333; border: 1px solid #555; padding: 6px; border-radius: 6px; }
-#gui .btns button.on { background: var(--panel-fg); color: #000; }
-#gui textarea { margin-top: 8px; height: 74px; resize: vertical; }
-#gui .hint { color: #8a8a85; margin: 8px 0 0; }
-
 /* ---------- narrow screens ---------- */
 @media (max-width: 760px) {
   .site-head .wrap { flex-wrap: wrap; row-gap: 12px; }
@@ -304,7 +277,6 @@ a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--c
   .foot .motto::before, .foot .motto::after { display: none; }
   .glance > .gl-row { grid-template-columns: 170px repeat(5, 64px) !important; min-width: 500px; }
   .glance .gl-name { font-size: 13px; padding-block: 6px; }
-  #gui { width: calc(100% - 24px); max-height: 55%; }
 }
 @media (min-width: 761px) {
   .gl-row > .gl-day, .gl-row > .gl-bar { grid-column: var(--gc); }
@@ -328,7 +300,6 @@ a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--c
     <section class="hero" id="hero">
       <img class="hero-img" src="assets/hero.jpg" alt="Close-up of an accelerator beam-pipe junction, bristling with flanges and bolts">
       <h1>Uncover what<br>the universe<br>is made of and<br>how it works.</h1>
-      <img id="ref" src="assets/graphic.svg" alt="">
       <canvas id="circles" aria-hidden="true"></canvas>
     </section>
 
@@ -398,34 +369,6 @@ a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--c
   </footer>
 </div>
 
-<button id="gui-toggle" type="button" aria-expanded="true" aria-controls="gui">Circles</button>
-<aside id="gui" aria-label="Circle settings">
-  <h3>Circle settings</h3>
-  <div class="sl"><label for="s-thick">Line thickness</label><output></output><input type="range" id="s-thick" min="0.5" max="8" step="0.1"></div>
-  <div class="sl"><label for="s-size">Circle size</label><output></output><input type="range" id="s-size" min="0.3" max="2.5" step="0.05"></div>
-  <div class="sl"><label for="s-scale">Graphic scale</label><output></output><input type="range" id="s-scale" min="0.4" max="1.8" step="0.02"></div>
-  <div class="sl"><label for="s-offX">Offset X</label><output></output><input type="range" id="s-offX" min="-700" max="700" step="5"></div>
-  <div class="sl"><label for="s-offY">Offset Y</label><output></output><input type="range" id="s-offY" min="-500" max="500" step="5"></div>
-  <div class="sl"><label for="s-radius">Hover radius</label><output></output><input type="range" id="s-radius" min="20" max="400" step="5"></div>
-  <div class="sl"><label for="s-chaos">Randomness</label><output></output><input type="range" id="s-chaos" min="0" max="1" step="0.05"></div>
-  <div class="sl"><label for="s-stretch">Stretch</label><output></output><input type="range" id="s-stretch" min="0" max="1" step="0.05"></div>
-  <div class="sl"><label for="s-spring">Return speed</label><output></output><input type="range" id="s-spring" min="0.2" max="2.5" step="0.05"></div>
-  <div class="sl"><label for="s-pad">Hit area around graphic</label><output></output><input type="range" id="s-pad" min="0.5" max="6" step="0.1"></div>
-  <label class="ck"><input type="checkbox" id="s-onlyOver"> React only over the graphic</label>
-  <label class="ck"><input type="checkbox" id="s-invert"> Invert where circles overlap</label>
-  <label class="ck"><input type="checkbox" id="s-showRef"> Show Figma graphic underneath</label>
-  <div class="rowc"><label for="s-color">Stroke</label><input type="color" id="s-color"><input type="text" id="s-colorTxt" maxlength="7" spellcheck="false" aria-label="Stroke hex"></div>
-  <div class="rowc" style="grid-template-columns:1fr 108px"><label for="s-blend">Blend</label>
-    <select id="s-blend"><option>exclusion</option><option>difference</option><option>normal</option><option>multiply</option><option>screen</option></select></div>
-  <div class="btns">
-    <button type="button" id="b-noise">Noise</button>
-    <button type="button" id="b-shuffle">Reshuffle</button>
-    <button type="button" id="b-copy">Copy settings</button>
-    <button type="button" id="b-reset">Reset</button>
-  </div>
-  <textarea id="s-out" readonly aria-label="Current settings as JSON"></textarea>
-  <p class="hint">Press G to hide this panel. Settings are kept in this browser until you reset them.</p>
-</aside>
 
 <script>
 /* =========================================================
@@ -436,19 +379,15 @@ const HOMES = [[665.0,444.1],[692.1,301.0],[675.9,419.9],[636.3,443.4],[650.5,41
 const G = { w: 1009, h: 864, x: 247.08, y: 42 };   // graphic box inside the 1728 x 1001 hero
 const R0 = 13.88, T0 = 2.13;                      // circle radius and ring width in the Figma file
 
-const DEFAULTS = {
-  thick: 2.1, size: 1, scale: 1, offX: 0, offY: 0, radius: 120, chaos: 0.7, stretch: 0.5, spring: 1,
-  pad: 2.2, onlyOver: true, invert: true, showRef: false, color: '#00ffff', blend: 'exclusion', noiseOn: false, seed: 1,
+// Final circle settings (tuned with the settings panel, now removed)
+const S = {
+  thick: 1.8, size: 0.95, scale: 0.84, offX: 0, offY: 0, radius: 390, chaos: 0.1, stretch: 0.5, spring: 0.3,
+  pad: 6, onlyOver: true, invert: false, color: '#00ffff', blend: 'exclusion', noiseOn: false, seed: 155629692,
 };
-const STORE = 'cern-circles-v1';
-let S = { ...DEFAULTS };
-try { Object.assign(S, JSON.parse(localStorage.getItem(STORE) || '{}')); } catch (e) {}
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) {} };
 
 const hero = document.getElementById('hero');
 const cv = document.getElementById('circles');
 const ctx = cv.getContext('2d');
-const refImg = document.getElementById('ref');
 const mouse = { x: 0, y: 0, on: false, hit: false };
 let W = 0, H = 0, K = 1, R = R0, circles = [], mask = null, frame = 0, running = false, visible = true;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -537,8 +476,6 @@ function layout() {
   }
   mask = { cell, cols, rows, m };
 
-  refImg.style.display = S.showRef ? 'block' : 'none';
-  Object.assign(refImg.style, { left: gx + 'px', top: gy + 'px', width: G.w * K + 'px', height: G.h * K + 'px' });
   cv.style.mixBlendMode = S.blend;
   draw();
 }
@@ -628,51 +565,7 @@ hero.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') mouse
 new ResizeObserver(() => layout()).observe(hero);
 new IntersectionObserver(([en]) => { visible = en.isIntersecting; syncRunning(); }).observe(hero);
 
-/* ---------- settings panel ---------- */
 const $ = (id) => document.getElementById(id);
-const gui = $('gui'), guiToggle = $('gui-toggle');
-const NUMS = ['thick', 'size', 'scale', 'offX', 'offY', 'radius', 'chaos', 'stretch', 'spring', 'pad'];
-const RELAYOUT = new Set(['size', 'scale', 'offX', 'offY', 'pad']);
-function syncGui() {
-  NUMS.forEach((k) => { const el = $('s-' + k); el.value = S[k]; el.parentElement.querySelector('output').textContent = S[k]; });
-  ['onlyOver', 'invert', 'showRef'].forEach((k) => { $('s-' + k).checked = S[k]; });
-  $('s-color').value = S.color; $('s-colorTxt').value = S.color; $('s-blend').value = S.blend;
-  $('b-noise').classList.toggle('on', S.noiseOn); $('b-noise').textContent = S.noiseOn ? 'Noise: on' : 'Noise';
-  $('s-out').value = JSON.stringify(S, null, 1);
-}
-NUMS.forEach((k) => $('s-' + k).addEventListener('input', (e) => {
-  S[k] = +e.target.value; e.target.parentElement.querySelector('output').textContent = e.target.value;
-  if (RELAYOUT.has(k)) layout();
-  save(); $('s-out').value = JSON.stringify(S, null, 1);
-}));
-['onlyOver', 'invert', 'showRef'].forEach((k) => $('s-' + k).addEventListener('change', (e) => { S[k] = e.target.checked; layout(); save(); syncGui(); }));
-const setColor = (hex) => { S.color = hex; save(); syncGui(); draw(); };
-$('s-color').addEventListener('input', (e) => setColor(e.target.value));
-$('s-colorTxt').addEventListener('input', (e) => {
-  let t = e.target.value.trim(); if (t && t[0] !== '#') t = '#' + t;
-  if (/^#[0-9a-fA-F]{6}$/.test(t)) { S.color = t.toLowerCase(); $('s-color').value = S.color; save(); draw(); }
-});
-$('s-blend').addEventListener('change', (e) => { S.blend = e.target.value; cv.style.mixBlendMode = S.blend; save(); syncGui(); });
-$('b-noise').addEventListener('click', () => { S.noiseOn = !S.noiseOn; save(); syncGui(); });
-$('b-shuffle').addEventListener('click', () => { S.seed = (Math.random() * 1e9) | 0; layout(); save(); syncGui(); });
-$('b-reset').addEventListener('click', () => { S = { ...DEFAULTS }; save(); layout(); syncGui(); });
-$('b-copy').addEventListener('click', (e) => {
-  const txt = JSON.stringify(S), btn = e.currentTarget;
-  const done = (msg) => { btn.textContent = msg; setTimeout(() => { btn.textContent = 'Copy settings'; }, 1400); };
-  navigator.clipboard.writeText(txt).then(() => done('Copied'), () => { $('s-out').select(); done('Select + copy'); });
-});
-let guiOpen = innerWidth > 760;
-try { const v = localStorage.getItem(STORE + '-open'); if (v !== null) guiOpen = v === '1'; } catch (e) {}
-function setGui(open) {
-  guiOpen = open;
-  gui.hidden = !open || route().view !== 'home';
-  guiToggle.setAttribute('aria-expanded', String(open));
-  try { localStorage.setItem(STORE + '-open', open ? '1' : '0'); } catch (e) {}
-}
-guiToggle.addEventListener('click', () => setGui(!guiOpen));
-addEventListener('keydown', (e) => {
-  if ((e.key === 'g' || e.key === 'G') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) setGui(!guiOpen);
-});
 
 /* =========================================================
    Events data: week of 14–18 December 2026 (illustrative programme)
@@ -942,8 +835,6 @@ function applyRoute() {
     const cur = (a.dataset.nav === 'events' && r.view === 'events') || (a.dataset.nav === 'about' && r.anchor === 'about');
     if (cur) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
-  guiToggle.hidden = r.view !== 'home';
-  setGui(guiOpen);
   if (r.view === 'events') {
     evMain.hidden = r.sub !== 'main';
     evList.hidden = r.sub !== 'list';
@@ -995,6 +886,5 @@ addEventListener('hashchange', applyRoute);
 
 renderMain();
 renderList();
-syncGui();
 applyRoute();
 </script>
