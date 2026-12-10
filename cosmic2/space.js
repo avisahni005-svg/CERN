@@ -2,9 +2,9 @@
 // the middle bigger. The new one comes up from the bottom into a gap that opens in the middle.
 //
 // The hand comes from the iPad's camera (sent over while the iPad shows 2.7). With nobody there the row drifts
-// slowly from left to right, round and round. A hand swipes it: the row follows the hand across (to the right
-// carries it to the right); a still hand holds it and the nearest card settles in the middle; let go and it
-// glides on and fades back into the drift. A fist turns the middle one over (its text side) and back; it turns
+// slowly from left to right, round and round. The hand steers it: hand on the right, the cards run right;
+// on the left, they run left; the further out, the faster. Hand in the middle: they slow down and the nearest
+// card settles in the middle. Take the hand away and they ease back into the drift. A fist turns the middle one over (its text side) and back; it turns
 // back by itself once it moves on. Now and then a card turns over by itself.
 // Without a camera: drag, the mouse wheel or ← →; a click or Space turns the middle one over.
 // The postcards are kept on the laptop (IndexedDB).
@@ -18,9 +18,11 @@ const Space = (() => {
   const ASPECT = CARD.w / CARD.h;
   const WRAP = 2;                          // from this many on, they go round and round (so they can always drift)
   const OMEGA = 7.5;                       // the spring that brings a card to rest (critically damped)
-  // the hand swipes them: moving it across the whole camera carries the row this many cards; a still hand
-  // holds them and the nearest settles in the middle; let go and they glide on, then back to the drift
-  const SWIPE = { gain: 4.2, dead: 0.0015, omega: 8, settle: 650, coast: 1.3 };
+  // the hand steers them: its place across the camera sets the speed. reach: how far from the middle (0 → 0.5)
+  // is full speed; dead: the still part in the middle (of reach); max: slots a second at full speed; curve > 1
+  // = finer near the middle; resp: how quickly the speed follows the hand; omega: the settle in the middle;
+  // coast: how quickly it goes back to the drift once the hand is gone
+  const STEER = { reach: 0.36, dead: 0.2, max: 3.2, curve: 1.6, resp: 3.2, omega: 6, coast: 1.3 };
   const DRIFT = -0.3;                      // slots a second with nobody there: left to right, slowly
   const LET_GO = 2500;                     // after a key or a click, this long before they drift again
   const TURN = { every: [4000, 8000], hold: [3500, 6000], most: 2 }; // the cards that turn over by themselves
@@ -152,12 +154,20 @@ const Space = (() => {
     if (entry || dragging) return;
     const n = archive.length;
     if (n < 2) { tgt = 0; spring(dt); return; }
-    // a hand: the row goes where the hand takes it (sT), and settles on a card when the hand holds still
+    // a hand steers: right of the middle the cards run right (s falls), left they run left; in the middle
+    // (or a fist) they slow down and the nearest card settles in the middle
     if (hand.seen) {
-      if (sT === null) sT = s;
-      if (now - hand.movedAt > SWIPE.settle) sT = Math.round(sT);
-      spring(dt, sT, SWIPE.omega);
       tgt = null;
+      const u = hand.fist ? 0 : clamp((hand.sx - 0.5) / STEER.reach, -1, 1), a = Math.abs(u);
+      if (a > STEER.dead) {
+        const want = -Math.sign(u) * STEER.max * Math.pow((a - STEER.dead) / (1 - STEER.dead), STEER.curve);
+        v += (want - v) * (1 - Math.exp(-dt * STEER.resp));
+        s += v * dt;
+        sT = null;
+      } else {
+        if (sT === null) sT = Math.round(s + clamp(v * 0.3, -0.9, 0.9)); // the card it would come to rest on
+        spring(dt, sT, STEER.omega);
+      }
       return;
     }
     sT = null;
@@ -169,7 +179,7 @@ const Space = (() => {
       return;
     }
     // nobody: whatever speed it has fades into the slow drift, left to right
-    v += (DRIFT - v) * (1 - Math.exp(-dt * SWIPE.coast));
+    v += (DRIFT - v) * (1 - Math.exp(-dt * STEER.coast));
     s += v * dt;
   }
 
@@ -302,26 +312,20 @@ const Space = (() => {
       return;
     }
     hand.goneN = 0;
-    if (!hand.seen) { hand.sx = h.x; hand.sy = h.y; hand.px = h.x; hand.movedAt = now; }
+    if (!hand.seen) { hand.sx = h.x; hand.sy = h.y; }
     hand.seen = true;
     hand.sx = mix(hand.sx, h.x, 0.5);
     hand.sy = mix(hand.sy, h.y, 0.5);
     lastInput = now;
     if (h.fist) {
       hand.openN = 0;
-      hand.px = h.x; // a fist moves the palm: not a swipe
       if (++hand.fistN >= 2 && !hand.latched) {
         hand.latched = true; hand.fist = true;
-        const k = Math.round(s);
-        if (sT !== null) sT = k;
+        sT = Math.round(s);                    // it stops on the middle card while that turns
         flipCentre(now, true);
       }
       return;
     }
-    // the swipe: the hand to the right carries the row to the right
-    const hx = mix(hand.px, h.x, 0.6), dx = hx - hand.px;
-    hand.px = hx;
-    if (sT !== null && Math.abs(dx) > SWIPE.dead) { sT -= dx * SWIPE.gain; hand.movedAt = now; }
     hand.fistN = 0;
     if (++hand.openN > 2) { hand.latched = false; hand.fist = false; }
   }

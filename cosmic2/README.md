@@ -10,21 +10,22 @@ Built from the Figma board *Cosmic Scale (Copy)*. Two screens tell one story:
 | Index fingers apart / together | bigger / smaller objects | |
 | Pinch | 1.4 the first object stays, the second one next to it | the first object is locked (shown at the bottom) |
 | Pinch again | 1.5 the postcards space; the new card comes up from below at about 5.5 s | 2.4 the postcard (text) → after 3 s it flips (2.5, the pictures) → it leaves upwards (2.6) |
-| | 1.6 the postcards: the hand in front of the iPad swipes them, a fist turns one over | 2.7 MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART (its camera follows the hand) |
+| | 1.6 the postcards: the hand in front of the iPad steers them (right / left), a fist turns one over | 2.7 MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART (its camera follows the hand) |
 | Tap 2.7 | 1.2 again | 2.2 again |
 
 2.7 and the postcards stay until someone taps the iPad (no timer). Only the iPad's camera is used.
 
 The postcard text uses the two objects chosen (the bigger first), their ratio and the date and time. Every
 postcard is kept on the laptop and saved as two PNGs (front and back, 300 dpi). In the postcards space the row
-drifts slowly from left to right, round and round. A hand in front of the iPad swipes it: the row follows the
-hand across; a still hand holds it and the nearest card settles in the middle; let go and it glides on and fades
-back into the drift. A fist turns the middle card over. Now and then a card turns over by itself (two at most).
+drifts slowly from left to right, round and round. A hand in front of the iPad steers it: hand on the right,
+the cards run right; hand on the left, they run left; the further from the middle, the faster. Hand in the
+middle: they slow down and the nearest card settles in the middle. Take the hand away and they ease back into
+the drift. A fist turns the middle card over. Now and then a card turns over by itself (two at most).
 A new postcard comes in by opening a gap in the middle, then rising into it.
 
 On the iPad, pinches only count once hands have been in view for 5 s; the fingers glide through the objects
 rather than jump. Tuning: `IPAD` in `ipad.js` (span, hold, rate, graceMs), `STORY` in `story.js` (timings),
-`SWIPE`, `DRIFT`, `TURN` in `space.js`.
+`STEER`, `DRIFT`, `TURN` in `space.js`.
 
 ## The Mac app (screen 1, with Syphon)
 
