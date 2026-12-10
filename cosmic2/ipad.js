@@ -27,6 +27,9 @@ const IPAD = {
   follow: 12,                 // how quickly the picture follows (higher = snappier)
   rate: 30,                   // at most this many objects a second
   hold: 0.6,                  // the object chosen changes once the picture is this far from it
+  snap: { magnet: 3.4, still: 160, rate: 15 }, // the picture keeps to the pictures: between two it hurries
+                              // across (magnet: how steeply); fingers still this long (ms) = it settles
+                              // right onto the one chosen (at rate)
   graceMs: 5000,              // no pinches for this long after hands first appear
   goneMs: 1200,               // hands gone this long = the next ones are new
   pinchOn: 0.3, pinchOff: 0.48, pinchNear: 0.55,
@@ -178,7 +181,7 @@ const Ipad = (() => {
       }
       const settled = v.handsSince !== null && now - v.handsSince >= IPAD.graceMs;
       if (ph === 'done') { handToLaptop(list, now); return; }
-      if (ph !== 'browse' && ph !== 'pair') { v.pinchN = 0; v.hold = null; return; }
+      if (ph !== 'browse' && ph !== 'pair') { v.pinchN = 0; v.hold = null; v.show = null; return; }
       const a = hands.aspect();
       const ratios = list.map((h) => Hands.pinchRatio(h.lm, a));
       const pinching = ratios.some((r) => r < IPAD.pinchOn);
@@ -225,7 +228,7 @@ const Ipad = (() => {
         const d = Math.hypot(p[0] - q[0], p[1] - q[1]) / IPAD.box[2];
         v.dS = v.dS == null ? d : follow(v.dS, d, IPAD.smooth, dt);
         fingersTo(v.dS, now);
-      }
+      } else showTo(story.idx, now);
       v.hist.push([now, story.idx]);
       while (v.hist.length && v.hist[0][0] < now - 1500) v.hist.shift();
     }
@@ -280,9 +283,22 @@ const Ipad = (() => {
       if (v.cur === null) { v.cur = story.pos; v.aim = v.cur; }
       v.aim = clamp(v.aim, tf - IPAD.slack, tf + IPAD.slack);
       const step = IPAD.rate * dt;
+      if (v.aimWas === undefined || Math.abs(v.aim - v.aimWas) > 0.25) { v.aimWas = v.aim; v.movedAt = now; }
       v.cur += clamp((v.aim - v.cur) * (1 - Math.exp(-IPAD.follow * dt)), -step, step);
-      story.setPos(v.cur, now);
       if (Math.abs(v.cur - story.idx) > IPAD.hold) story.setIndex(Math.round(v.cur), now);
+      // what is shown: on the move, held to the pictures (it hurries between them); still, right on one
+      const i0 = Math.floor(v.cur), f = v.cur - i0;
+      const magnet = i0 + clamp((f - 0.5) * IPAD.snap.magnet + 0.5, 0, 1);
+      showTo(now - v.movedAt > IPAD.snap.still ? story.idx : magnet, now);
+    }
+    // the picture glides to x (no fingers measuring: to the object chosen)
+    function showTo(x, now) {
+      const dt = clamp((now - (v.showLast || now - 16)) / 1000, 0.004, 0.1);
+      v.showLast = now;
+      if (v.show == null) v.show = story.pos;
+      v.show = follow(v.show, x, IPAD.snap.rate, dt);
+      if (Math.abs(v.show - x) < 0.004) v.show = x;
+      story.setPos(v.show, now);
     }
 
     /* ---------- touch, mouse, keys ---------- */
