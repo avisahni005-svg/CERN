@@ -170,7 +170,6 @@ img { display: block; max-width: 100%; }
 .ev-title { grid-column: 1 / 2; font: 600 max(17px, calc(var(--u) * 22)) / 1.15 var(--serif); padding-right: calc(var(--u) * 26); text-wrap: pretty; }
 .ev-time { grid-column: 3 / 4; padding-left: calc(var(--u) * 1); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ev.main .ev-title { color: var(--red); }
-.ev .tag { display: inline-block; margin-left: .5em; font: 400 max(10px, calc(var(--u) * 13)) / 1 var(--mono); letter-spacing: .06em; text-transform: uppercase; vertical-align: .2em; border: 1.5px solid var(--red); color: var(--red); border-radius: 23px; padding: .3em .7em .25em; }
 .ev:hover .ev-title { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .ev-more { grid-column: 1 / 4; display: none; padding: calc(var(--u) * 8) 0 calc(var(--u) * 6); color: var(--muted); }
 .ev-more span { display: block; margin: 0 0 .4em; max-width: 64ch; }
@@ -769,7 +768,7 @@ function renderList() {
           <div class="day-events">
             ${items.map((e) => `
               <button class="ev${e.main ? ' main' : ''}" type="button" aria-expanded="false" data-ev="${e.id}">
-                <span class="ev-title">${esc(e.title)}${e.main ? '<span class="tag">Main</span>' : ''}</span>
+                <span class="ev-title">${esc(e.title)}</span>
                 <span class="ev-time">${span(e)}</span>
                 <span class="ev-more mono-s"><span>${esc(e.cat)} · ${esc(e.venue)}</span><span>${esc(e.desc)}</span></span>
               </button>`).join('')}
