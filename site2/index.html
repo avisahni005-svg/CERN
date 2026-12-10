@@ -106,6 +106,8 @@ img { display: block; max-width: 100%; }
 
 /* ---------- science in service of humanity ---------- */
 .serve { padding-top: calc(var(--u) * 90); }
+/* the band (and its red tab) sticks just under the header while the discoveries scroll beneath it */
+.serve-head { position: sticky; top: calc(env(safe-area-inset-top, 0px) + var(--head-h, 0px)); z-index: 5; }
 .rule.tab-only::before { display: none; }
 .inno { list-style: none; margin: 0; padding: calc(var(--u) * 120) 0 0; overflow-x: clip; }
 .inno-row { position: relative; height: calc(var(--u) * 84); }
@@ -118,7 +120,7 @@ img { display: block; max-width: 100%; }
 .inno-date { grid-column: 1 / 2; font-variant-numeric: tabular-nums; }
 .inno-who { grid-column: 3 / 6; }
 .inno-what { grid-column: 7 / 10; padding-right: calc(var(--u) * 26); }
-.inno-row:hover .inno-big { color: var(--red); }
+.inno-row:hover .inno-big { color: rgba(0, 0, 0, .3); }
 .inno-row:hover .wrap { color: var(--ink); }
 
 /* ---------- visit ---------- */
@@ -316,8 +318,10 @@ a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--c
     </section>
 
     <section class="serve" aria-labelledby="serve-title">
-      <div class="band"><div class="wrap"><h2 id="serve-title">Science in Service of Humanity</h2></div></div>
-      <div class="rule tab-only"></div>
+      <div class="serve-head">
+        <div class="band"><div class="wrap"><h2 id="serve-title">Science in Service of Humanity</h2></div></div>
+        <div class="rule tab-only"></div>
+      </div>
       <ol class="inno mono-s" id="inno"></ol>
     </section>
 
@@ -563,6 +567,9 @@ hero.addEventListener('pointermove', (e) => {
 hero.addEventListener('pointerleave', () => { mouse.on = false; });
 hero.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') mouse.on = false; });
 new ResizeObserver(() => layout()).observe(hero);
+// keep the sticky band right under the header, whatever height the header has at this width
+const siteHead = document.querySelector('.site-head');
+new ResizeObserver(() => document.documentElement.style.setProperty('--head-h', siteHead.offsetHeight + 'px')).observe(siteHead);
 new IntersectionObserver(([en]) => { visible = en.isIntersecting; syncRunning(); }).observe(hero);
 
 const $ = (id) => document.getElementById(id);
