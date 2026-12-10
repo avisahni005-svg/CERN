@@ -82,11 +82,11 @@ const Laptop = (() => {
       if (p.layout === 'one') {
         const O = LAP.one;
         texts.set('title-' + p.key, titleCells(c, it, O.title[0], O.title[1], O.titleBox, O.titlePx).cells, CREAM, SPEED.title, delay, now);
-        texts.set('desc-' + p.key, textCells(c, DESCRIPTIONS[it.slug] || '', O.desc[0], O.desc[1], O.desc[2], LAP.desc.px, LAP.desc.lh).cells, RED, SPEED.desc, delay, now);
+        texts.set('desc-' + p.key, textCells(c, DESCRIPTIONS[it.slug] || '', O.desc[0], O.desc[1], O.desc[2], LAP.desc.px, LAP.desc.lh).cells, CREAM, SPEED.desc, delay, now);
       } else {
         const S = LAP.two[p.side];
         texts.set('title-' + p.key, titleCells(c, it, S.title[0], S.title[1], LAP.two.titleBox, LAP.two.titlePx).cells, CREAM, SPEED.title, delay, now);
-        texts.set('desc-' + p.key, textCells(c, DESCRIPTIONS[it.slug] || '', S.desc[0], S.desc[1], S.desc[2], LAP.desc.px, LAP.desc.lh).cells, RED, SPEED.desc, delay, now);
+        texts.set('desc-' + p.key, textCells(c, DESCRIPTIONS[it.slug] || '', S.desc[0], S.desc[1], S.desc[2], LAP.desc.px, LAP.desc.lh).cells, CREAM, SPEED.desc, delay, now);
       }
     }
     function dropPic(p, now) {
