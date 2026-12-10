@@ -408,7 +408,7 @@ const RED = getComputedStyle(document.documentElement).getPropertyValue('--red')
 const textCv = document.createElement('canvas'), tctx = textCv.getContext('2d');
 const ringCv = document.createElement('canvas'), rctx = ringCv.getContext('2d');
 let dpr = 1;
-const mouse = { x: 0, y: 0, on: false, hit: false };
+const mouse = { x: 0, y: 0, on: false, hit: false, touch: false };
 let W = 0, H = 0, K = 1, R = R0, circles = [], mask = null, frame = 0, running = false, visible = true;
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -596,7 +596,8 @@ function draw() {
 function tick() {
   if (!running) return;
   frame++;
-  mouse.hit = mouse.on && (!S.onlyOver || overGraphic(mouse.x, mouse.y));
+  // a fingertip is imprecise, so a touch anywhere on the hero counts; the mouse must be over the graphic
+  mouse.hit = mouse.on && (mouse.touch || !S.onlyOver || overGraphic(mouse.x, mouse.y));
   circles.forEach(step);
   draw();
   requestAnimationFrame(tick);
@@ -607,12 +608,22 @@ function setRunning(on) {
   if (on) requestAnimationFrame(tick);
 }
 
-hero.addEventListener('pointermove', (e) => {
+function pointAt(x, y, touch) {
   const r = hero.getBoundingClientRect();
-  mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; mouse.on = true;
-});
-hero.addEventListener('pointerleave', () => { mouse.on = false; });
-hero.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') mouse.on = false; });
+  mouse.x = x - r.left; mouse.y = y - r.top; mouse.on = true; mouse.touch = touch;
+}
+// mouse and pen
+hero.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') pointAt(e.clientX, e.clientY, false); });
+hero.addEventListener('pointerleave', (e) => { if (e.pointerType !== 'touch') mouse.on = false; });
+// touch: touch events keep firing while the page scrolls (pointer events are cancelled),
+// so the rings part around the finger as it drags or scrolls through the hero
+let touchOff = 0;
+const onTouch = (e) => { const t = e.touches[0]; if (!t) return; clearTimeout(touchOff); pointAt(t.clientX, t.clientY, true); };
+const offTouch = (e) => { if (!e.touches.length) touchOff = setTimeout(() => { mouse.on = false; }, 350); };
+hero.addEventListener('touchstart', onTouch, { passive: true });
+hero.addEventListener('touchmove', onTouch, { passive: true });
+hero.addEventListener('touchend', offTouch, { passive: true });
+hero.addEventListener('touchcancel', offTouch, { passive: true });
 new ResizeObserver(() => layout()).observe(hero);
 document.fonts.ready.then(() => layout());
 document.fonts.addEventListener('loadingdone', () => layout());
