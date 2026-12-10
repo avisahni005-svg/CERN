@@ -9,7 +9,7 @@ Built from the Figma board *Cosmic Scale (Copy)*. Two screens tell one story:
 | after 5 s | 1.3 the object, its size and description, the ruler | 2.3 the camera with both index fingers tracked |
 | Index fingers apart / together | bigger / smaller objects | |
 | Pinch | 1.4 the first object stays, the second one next to it | the first object is locked (shown at the bottom) |
-| Pinch again | 1.5 the postcards; the new card opens a gap in the middle and rises into it | the same postcards, the same moment (the iPad leads, the laptop follows it exactly) |
+| Pinch again | 1.5 the postcard rises into the middle of the postcards as the iPad's card leaves | the postcard, which turns over and goes up off the top; then the iPad fades into the same postcards (the iPad leads, the laptop follows it exactly) |
 | | 1.6 the postcards, following the iPad | swipe to move along, tap to turn the middle card over |
 | 30 s with nobody touching the iPad | 1.1 again | 2.1 again |
 
@@ -33,8 +33,9 @@ smoothly, between objects too. Descriptions never end on a line of one word. Tun
 While the fingers zoom (1.3, 1.4) the laptop plays a sound made as it goes (Web Audio, no recordings; `audio.js`).
 It follows the picture along the scale as a spectrum, the layers overlapping: melodic static at the smallest
 (hiss and crackle with notes ringing out of it), crickets, running water and birds around our own size, wind,
-then a low string section with horns and a deep drum at the largest. In the postcards a calmer piece of the
-same plays (no drum, slower). It is silent on the other screens. M turns it off and on.
+then a very low, dramatic string section (contrabasses, horns a fifth apart, drum rolls and big swells every
+16–24 s) at the largest. The same deep piece plays on the start screens (1.1, 1.2); in the postcards a calmer
+piece of it plays (no drum, slower). M turns it off and on.
 The Mac app plays it straight away; a browser needs one click on the laptop page first (it says so).
 
 ## Hands in low light

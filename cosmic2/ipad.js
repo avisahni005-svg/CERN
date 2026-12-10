@@ -103,17 +103,27 @@ const Ipad = (() => {
         const it = ITEMS[S().a];
         v.chip = { item: it, t0: now };
       } else if (phase === 'card' || (phase === 'done' && prev !== 'card')) {
-        // the postcards (as the laptop's 1.5, 1.6): the new one comes up into them
+        // 2.4 – 2.6: the postcard, turned over, then up and away (onto the laptop); then the postcards dissolve
+        // in here too (the same as the laptop's, which follows this one). They run unseen meanwhile, so the new
+        // one comes up into the laptop's just as it leaves the top of the iPad.
         texts.clearAll(now);
         dots.clear();
         v.chip = null;
         v.dy = 0;
         v.creamTarget = 1;
         send({ wantCards: 1 });
-        setTimeout(() => { if (v.phase === 'card' || v.phase === 'done') gal.show(performance.now()); }, 450);
-        v.galRec = phase === 'card' ? S().rec : null;
+        v.galShown = false;
+        if (phase === 'card') { v.galRec = S().rec; prepareFaces(S().rec); }
+        else { v.galRec = null; v.galShown = true; gal.show(now); }
       }
       if ((prev === 'card' || prev === 'done') && phase !== 'card' && phase !== 'done') { gal.hide(now); v.creamTarget = 0; }
+    }
+
+    function prepareFaces(rec) {
+      if (!rec || v.facesFor === rec.id) return;
+      v.facesFor = rec.id;
+      v.faces = null;
+      cardFaces(rec, Math.min(2400, Math.round(IPAD.card[3] * stage.px))).then((f) => { if (v.facesFor === rec.id) v.faces = f; });
     }
 
     // messages: from the story here, or (as a mirror) from the laptop's story
@@ -124,6 +134,7 @@ const Ipad = (() => {
         }
         const now = performance.now();
         if (m.st.phase !== v.phase) enter(m.st.phase, now);
+        if (m.st.phase === 'card') prepareFaces(m.st.rec);
       }
       if ('idx' in m && !story) mirror.idx = m.idx;
       if (m.fx) v.fx.push({ kind: m.fx, t0: performance.now(), at: v.lastPinchAt || [840, 760] });
@@ -380,10 +391,13 @@ const Ipad = (() => {
       dots.draw(c);
 
       if (ph === 'browse' || ph === 'pair') drawBox(c, now, 1, IPAD.box, 0);
-      // the postcards: the new one comes in a moment after the pinch; the laptop is told where they are
+      // the postcard (2.4 – 2.6), then the postcards: the new one comes into them as it leaves the top of the
+      // screen (the laptop shows that); once the screen is empty here they dissolve in
       const inGal = ph === 'card' || ph === 'done';
-      if (inGal && v.galRec && story && A >= STORY.arrive && now - v.t0 > 900) { gal.arrive(v.galRec, now); v.galRec = null; }
-      if (inGal || !gal.hidden(now)) gal.draw(c, now, stage.view, stage.px);
+      if (inGal && v.galRec && story && A >= STORY.arrive) { gal.arrive(v.galRec, now); v.galRec = null; }
+      if (inGal && !v.galShown && (ph === 'done' || A >= STORY.card.leave[1])) { v.galShown = true; gal.show(now); }
+      if (inGal || !gal.hidden(now)) gal.draw(c, now, stage.view, stage.px, v.galShown || !inGal ? 1 : 0);
+      if (ph === 'card') drawCard(c, now, A);
       if (inGal && story) {
         const cards = gal.cardsToSend(now);
         if (cards) send({ galCards: cards });
@@ -392,6 +406,36 @@ const Ipad = (() => {
       }
       drawFx(c, now);
       if (PARAMS.has('debug')) debug(c);
+    }
+
+    // 2.4: the box turns into the postcard; 3 s later it turns over (2.5) and goes up and away (2.6)
+    function drawCard(c, now, A) {
+      const C = STORY.card;
+      const pIn = glide(clamp((A - C.in[0]) / (C.in[1] - C.in[0]), 0, 1));
+      const rect = mixRect(IPAD.box, IPAD.card, pIn);
+      // the camera fades out of the box as it changes shape
+      if (pIn < 0.5) drawBox(c, now, 1 - smooth(0, 0.35, pIn), rect, 1);
+      const q = easeIO(clamp((A - C.flip[0]) / (C.flip[1] - C.flip[0]), 0, 1));
+      const back = q >= 0.5;
+      const sx = Math.max(0.004, Math.abs(Math.cos(Math.PI * q)));
+      const lift = 1 + 0.045 * Math.sin(Math.PI * q);
+      const L = clamp((A - C.leave[0]) / (C.leave[1] - C.leave[0]), 0, 1);
+      let [x, y, w, h] = rect;
+      y -= (IPAD.card[1] + IPAD.card[3] + 100) * easeIO(L);
+      c.save();
+      c.translate(x + w / 2, y + h / 2);
+      c.scale(sx * lift, lift);
+      c.globalAlpha = smooth(0, 0.4, pIn);
+      c.fillStyle = BLACK;
+      c.fillRect(-w / 2, -h / 2, w, h);
+      const face = v.faces && (back ? v.faces.back : v.faces.front);
+      if (face) {
+        c.globalAlpha = smooth(0.72, 1, pIn);
+        const [fx, fy, fw, fh] = cover(face.width, face.height, w / h);
+        c.drawImage(face, fx, fy, fw, fh, -w / 2, -h / 2, w, h);
+      }
+      c.restore();
+      c.globalAlpha = 1;
     }
 
     function drawIdle(c, now) {
@@ -571,13 +615,14 @@ const Ipad = (() => {
       }
       IPAD.text.forEach((t, i) => { if (texts.has('l' + i)) texts.set('l' + i, lineCells(c, t, 840, IPAD.lines[i], IPAD.px), CREAM, SPEED.title, 0, now); });
       v.facesFor = null;
+      if (S().phase === 'card') prepareFaces(S().rec);
     });
 
     return {
       stage, frame, key, fromLaptop, take, hands, gal,
       get story() { return story; },
       state: () => (story ? story.state() : null),
-      resize: () => { stage.resize(); },
+      resize: () => { stage.resize(); v.facesFor = null; if (S().rec && S().phase === 'card') prepareFaces(S().rec); },
     };
   }
   return { create };

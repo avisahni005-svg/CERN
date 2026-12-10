@@ -180,7 +180,8 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
 
   let lastFrame = 0;
   // view: what of the design is visible (the window may be wider); k: real pixels per design pixel
-  function draw(c, now, view, k) {
+  // fade: 0 → 1, all of it (0 = it runs, unseen)
+  function draw(c, now, view, k, fade = 1) {
     const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 1 / 60;
     lastFrame = now;
     if (following(now)) followStep(now, dt); else move(now, dt);
@@ -220,7 +221,7 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
       list.forEach((sl) => {
         const rec = recAt(sl.k);
         let { x, y, w, h } = sl;
-        let alpha = fadeOut;
+        let alpha = fadeOut * fade;
         if (sl.coming) {
           // from the bottom of the screen, straight up into the gap in the middle (Figma 1.5 → 1.6)
           const p = glide(clamp((E - 0.4) / 1.45, 0, 1));
@@ -268,7 +269,6 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
     return {
       s: +s.toFixed(4), v: +v.toFixed(4), fl, n: archive.length,
       e: entry ? { k: entry.k, id: entry.rec.id, age: Math.round(now - entry.t0), s0: +entry.s0.toFixed(4) } : null,
-      sh: shown ? { age: Math.round(now - shown.t0), out: shown.out ? 1 : 0 } : null,
     };
   }
   // the cards in order, when they have changed (and now and then anyway): null when there is nothing new
@@ -286,10 +286,7 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
       const rec = archive.find((r) => r.id === m.e.id);
       if (rec && recAt(m.e.k) === rec) entry = { t0: now - m.e.age, k: m.e.k, rec, s0: m.e.s0 };
     }
-    if (m.sh) {
-      const t0 = now - m.sh.age;
-      if (!shown || shown.out !== !!m.sh.out || Math.abs(shown.t0 - t0) > 40) { if (!shown) lastFrame = 0; shown = { t0, out: !!m.sh.out }; }
-    }
+    // (each shows itself: the laptop's comes up first, the iPad's once its postcard has gone)
   }
   function followStep(now, dt) {
     if (entry) return;

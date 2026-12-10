@@ -303,11 +303,16 @@ const Sound = (() => {
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.9; lp.frequency.value = 700;
     const bodyF = ctx.createBiquadFilter(); bodyF.type = 'peaking'; bodyF.frequency.value = 220; bodyF.Q.value = 1.2; bodyF.gain.value = 5;
     const strings = ctx.createGain(); strings.gain.value = 0.16;
-    lp.connect(bodyF); bodyF.connect(strings); strings.connect(out);
+    const drive = ctx.createWaveShaper();                  // warmth and weight: the low notes come through
+    drive.curve = (() => { const n = 2048, c = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; c[i] = Math.tanh(2.6 * x) / Math.tanh(2.6); } return c; })();
+    drive.oversample = '2x';
+    // the big swells: now and then the whole section rises, the horns and the drum with it, then falls away
+    const surge = ctx.createGain(); surge.gain.value = 1;
+    lp.connect(drive); drive.connect(bodyF); bodyF.connect(strings); strings.connect(surge); surge.connect(out);
     const vib = ctx.createOscillator(), vibG = ctx.createGain();
     vib.frequency.value = 4.6; vibG.gain.value = 5; vib.connect(vibG); vib.start();
     const swellL = ctx.createOscillator(), swellG = ctx.createGain(); // the section breathes
-    swellL.frequency.value = 0.09; swellG.gain.value = 0.05; swellL.connect(swellG); swellG.connect(strings.gain); swellL.start();
+    swellL.frequency.value = 0.07; swellG.gain.value = 0.07; swellL.connect(swellG); swellG.connect(strings.gain); swellL.start();
     const notes = CHORDS[0].map((f, i) => {
       const g = ctx.createGain(); g.gain.value = [0.9, 0.8, 0.6, 0.45][i];
       const p = pan([-0.1, 0.25, -0.35, 0.4][i]);
@@ -318,33 +323,37 @@ const Sound = (() => {
       g.connect(p); p.connect(lp);
       return { g, oscs };
     });
+    // the contrabasses: an octave under the bass (their overtones are what is heard), louder the deeper
+    const cbG = ctx.createGain(); cbG.gain.value = 0;
+    const cb = [-6, 5].map((c) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = CHORDS[0][0] / 2; o.detune.value = c; o.connect(cbG); o.start(); return o; });
+    cbG.connect(lp);
     // under it all, the bass note as a pure low tone, louder the larger (felt more than heard)
     const sub = ctx.createOscillator(), subG = ctx.createGain();
     sub.type = 'sine'; sub.frequency.value = CHORDS[0][0]; subG.gain.value = 0;
     sub.connect(subG); subG.connect(out); sub.start();
     const extra = ctx.createGain(); extra.gain.value = 0.8; extra.connect(out);
-    let chord = 0, nextChord = 0, nextHorn = 0, nextDrum = 0;
+    let chord = 0, nextChord = 0, nextHorn = 0, nextDrum = 0, nextSurge = 0;
     // a horn: brass opens up as it swells (a filter that opens and closes)
-    function horn(t, deep) {
-      const f = CHORDS[chord][1 + Math.floor(Math.random() * 3)] / (deep > 0.5 ? 2 : 1) * (Math.random() < 0.3 ? 2 : 1);
-      const len = rnd(4, 7), p = pan(rnd(-0.4, 0.4)), g = ctx.createGain(), fl = ctx.createBiquadFilter();
+    function horn(t, deep, f = null, len = rnd(4, 7), loud = 1) {
+      f = f || CHORDS[chord][1 + Math.floor(Math.random() * 3)] / (deep > 0.5 ? 2 : 1) * (Math.random() < 0.2 ? 2 : 1);
+      const p = pan(rnd(-0.4, 0.4)), g = ctx.createGain(), fl = ctx.createBiquadFilter();
       fl.type = 'lowpass'; fl.Q.value = 2;
       fl.frequency.setValueAtTime(f * 1.2, t);
       fl.frequency.linearRampToValueAtTime(f * rnd(5, 8), t + len * 0.45);
       fl.frequency.linearRampToValueAtTime(f * 1.2, t + len);
       g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(rnd(0.08, 0.13), t + len * 0.45);
+      g.gain.linearRampToValueAtTime(rnd(0.1, 0.15) * loud, t + len * 0.45);
       g.gain.linearRampToValueAtTime(0, t + len);
-      [0, 6, -5].forEach((c) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = c; o.connect(fl); o.start(t); o.stop(t + len + 0.1); });
+      [[1, 0], [1, 6], [1, -5], [0.5, 3]].forEach(([m, c]) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f * m; o.detune.value = c; o.connect(fl); o.start(t); o.stop(t + len + 0.1); });
       fl.connect(g); g.connect(p); p.connect(extra);
       setTimeout(() => p.disconnect(), (len + 1) * 1000);
     }
     // a deep drum, far off: a low thud that falls in pitch, rolling a few times
-    function drum(t, deep) {
-      const hits = Math.random() < 0.5 ? 1 : 3 + Math.floor(Math.random() * 4);
+    function drum(t, deep, hits = Math.random() < 0.4 ? 1 : 4 + Math.floor(Math.random() * 6)) {
       for (let k = 0; k < hits; k++) {
-        const at = t + k * rnd(0.16, 0.22), o = ctx.createOscillator(), g = ctx.createGain(), peak = (hits > 1 ? 0.12 + 0.2 * k / hits : 0.35) * (0.5 + deep);
-        o.frequency.setValueAtTime(rnd(52, 60), at); o.frequency.exponentialRampToValueAtTime(rnd(34, 40), at + 1.2);
+        const at = t + k * (hits > 1 ? mix(0.22, 0.12, k / hits) : 0), o = ctx.createOscillator(), g = ctx.createGain();
+        const peak = (hits > 1 ? 0.1 + 0.32 * Math.pow(k / (hits - 1), 1.5) : 0.42) * (0.5 + deep); // a roll grows
+        o.frequency.setValueAtTime(rnd(44, 50), at); o.frequency.exponentialRampToValueAtTime(rnd(27, 31), at + 1.4);
         g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(peak, at + 0.01); g.gain.setTargetAtTime(0, at + 0.02, 0.7);
         o.connect(g); g.connect(extra); o.start(at); o.stop(at + 4);
       }
@@ -353,9 +362,11 @@ const Sound = (() => {
       out,
       update(zz, w, t, quiet) {
         const deep = sm(0.72, 1, zz);                        // the largest: lower, darker, more weight
-        to(lp.frequency, 900 - 700 * deep, 0.4);
-        to(bodyF.frequency, 220 - 120 * deep, 0.4);
-        to(subG.gain, 0.08 + 0.4 * deep);
+        to(lp.frequency, 900 - 640 * deep, 0.4);
+        to(bodyF.frequency, 220 - 135 * deep, 0.4);
+        to(bodyF.gain, 5 + 5 * deep, 0.4);
+        to(subG.gain, 0.1 + 0.45 * deep);
+        to(cbG.gain, 0.15 + 0.55 * deep, 0.6);
         to(notes[3].g.gain, 0.45 * (1 - 0.85 * deep), 0.6);  // the top note thins away
         to(notes[2].g.gain, 0.6 * (1 - 0.4 * deep), 0.6);
         if (w < 0.08) return;
@@ -365,10 +376,26 @@ const Sound = (() => {
           const down = deep > 0.55 ? 0.5 : 1;                // at the very end the whole section drops an octave
           notes.forEach((nn, i) => nn.oscs.forEach((o) => o.frequency.setTargetAtTime(CHORDS[chord][i] * (i ? down : 1), t, 1.4)));
           sub.frequency.setTargetAtTime(CHORDS[chord][0], t, 1.4);
+          cb.forEach((o) => o.frequency.setTargetAtTime(CHORDS[chord][0] / 2, t, 1.4));
         }
         to(extra.gain, quiet ? 0.45 : 0.8, 1);
         if (t > nextHorn) { nextHorn = t + (quiet ? rnd(10, 16) : rnd(5, 9)); horn(t + 0.05, deep); }
-        if (!quiet && deep > 0.3 && t > nextDrum) { nextDrum = t + rnd(6, 12); drum(t + 0.05, deep); }
+        if (!quiet && deep > 0.3 && t > nextDrum) { nextDrum = t + rnd(6, 11); drum(t + 0.05, deep); }
+        // the big swells (not in the postcards): the section rises over a few seconds, horns a fifth apart and
+        // a growing roll at the top, then it falls away
+        if (!quiet && deep > 0.5 && t > nextSurge) {
+          nextSurge = t + rnd(16, 24);
+          const up = rnd(4.5, 6.5), top = t + up;
+          surge.gain.cancelScheduledValues(t);
+          surge.gain.setValueAtTime(surge.gain.value, t);
+          surge.gain.linearRampToValueAtTime(1.75, top);
+          surge.gain.linearRampToValueAtTime(1, top + rnd(5, 7));
+          const root = CHORDS[chord][1] / 2;
+          horn(t + up * 0.35, deep, root, up * 1.3, 1.3);
+          horn(t + up * 0.45, deep, root * 1.5, up * 1.2, 1.1);
+          drum(top - 1.1, deep, 8);
+          nextDrum = Math.max(nextDrum, top + 3);
+        }
       },
     };
   }
@@ -397,8 +424,10 @@ const Sound = (() => {
   }
 
   // every frame: where the picture is on the scale (0 → 1), and whether to sound at all
-  // calm: the postcards (the deep piece alone, gentler: no drum, fewer horns, slower chords)
-  function set(pos, want, now = performance.now(), isCalm = false) {
+  // mode: 'zoom' (along the scale), 'intro' (the start screens: the deep, dramatic piece), or 'calm' (the
+  // postcards: the deep piece gentler: no drum or swells, fewer horns, slower chords)
+  function set(pos, want, now = performance.now(), mode = 'zoom') {
+    const isCalm = mode;
     if (!ctx) return;
     const dt = clamp((now - (lastSet || now - 16)) / 1000, 0.001, 0.1);
     lastSet = now;
@@ -424,7 +453,7 @@ const Sound = (() => {
     Object.keys(parts).forEach((k) => {
       const p = parts[k], g = w[k] * norm * LEVEL[k];
       to(p.out.gain, g, EASE.layer, 0.004);
-      if (g > 0.003) p.update(zs, w[k] * norm, t, calm);
+      if (g > 0.003) p.update(zs, w[k] * norm, t, calm === 'calm');
     });
   }
 

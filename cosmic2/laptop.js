@@ -190,7 +190,7 @@ const Laptop = (() => {
         pics.forEach((p) => dropPic(p, now));
         v.ruler.out = v.ruler.out || now;
         v.creamTarget = 1;
-        setTimeout(() => { if (v.phase === 'space' && !Space.following(performance.now())) Space.show(performance.now()); }, 450);
+        setTimeout(() => { if (v.phase === 'space') Space.show(performance.now()); }, 450);
         if (s.rec) v.pendingRec = s.rec;
       }
     }
@@ -280,8 +280,9 @@ const Laptop = (() => {
 
       // the sound follows the picture along the scale (1.3, 1.4)
       const zoomed = pics.get('b') || pics.get('hero');
-      if (v.phase === 'space') Sound.set(0.93, true, now, true); // the postcards: a calm, deep piece
-      else Sound.set(zoomed ? zoomed.show / (N - 1) : 0.5, (v.phase === 'browse' || v.phase === 'pair') && !!zoomed, now);
+      if (v.phase === 'space') Sound.set(0.93, true, now, 'calm');                        // the postcards: calm and deep
+      else if (v.phase === 'idle' || v.phase === 'howto') Sound.set(1, true, now, 'intro'); // the start: deep, dramatic
+      else Sound.set(zoomed ? zoomed.show / (N - 1) : 0.5, (v.phase === 'browse' || v.phase === 'pair') && !!zoomed, now, 'zoom');
       if (Sound.blocked) {
         // a browser plays no sound until someone has clicked on the page once (the Mac app needs no click)
         c.font = font(14);
