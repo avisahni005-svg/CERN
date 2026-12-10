@@ -20,9 +20,13 @@ const IPAD = {
   tap: { text: 'Tap to Start', px: 19, lh: 23 },
   // the fingers: index tips this far apart (as a share of the box's width) = the smallest … the biggest
   span: [0.06, 0.9],
-  hold: 0.85,                 // the fingers must move this many objects' worth before it changes
-  rate: 7,                    // at most this many objects a second, so it glides rather than jumps
-  smooth: 6,                  // how quickly it follows the fingers (lower = calmer)
+  // the picture follows the fingers smoothly, between objects too; the object chosen changes once it is
+  // over the halfway mark by a little (hold)
+  smooth: 11,                 // how quickly the measured distance follows the camera (lower = calmer)
+  slack: 0.4,                 // the camera's jitter (in objects) that is let through as nothing
+  follow: 12,                 // how quickly the picture follows (higher = snappier)
+  rate: 30,                   // at most this many objects a second
+  hold: 0.6,                  // the object chosen changes once the picture is this far from it
   graceMs: 5000,              // no pinches for this long after hands first appear
   goneMs: 1200,               // hands gone this long = the next ones are new
   pinchOn: 0.3, pinchOff: 0.48, pinchNear: 0.55,
@@ -226,16 +230,19 @@ const Ipad = (() => {
       send({ hand: { x: +x.toFixed(4), y: +y.toFixed(4), fist: !!best.fist } });
     }
 
-    // index fingers this far apart (share of the box) → an object. It glides there (at most IPAD.rate
-    // objects a second) and holds still until the fingers move a good step (IPAD.hold)
+    // index fingers this far apart (share of the box) → a place on the scale, between objects too. The
+    // aim is pulled along by the fingers on a little slack (the camera's jitter stays out); the picture
+    // follows the aim smoothly; the object chosen is the one the picture is nearest (with a little hold)
     function fingersTo(d, now) {
       const dt = clamp((now - (v.fLast || now - 16)) / 1000, 0.004, 0.1);
       v.fLast = now;
       const u = clamp((d - IPAD.span[0]) / (IPAD.span[1] - IPAD.span[0]), 0, 1);
       const tf = u * (N - 1);
-      if (v.cur === null) v.cur = story.idx;
+      if (v.cur === null) { v.cur = story.pos; v.aim = v.cur; }
+      v.aim = clamp(v.aim, tf - IPAD.slack, tf + IPAD.slack);
       const step = IPAD.rate * dt;
-      v.cur += clamp(tf - v.cur, -step, step);
+      v.cur += clamp((v.aim - v.cur) * (1 - Math.exp(-IPAD.follow * dt)), -step, step);
+      story.setPos(v.cur, now);
       if (Math.abs(v.cur - story.idx) > IPAD.hold) story.setIndex(Math.round(v.cur), now);
     }
 

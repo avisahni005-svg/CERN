@@ -157,15 +157,37 @@ function capHeight(c, px) {
   c.font = font(px);
   return c.measureText('H').actualBoundingBoxAscent || px * 0.7;
 }
-function wrap(c, text, maxW) {
+// noWidow: no paragraph ends on a line of one word. It breaks a little narrower until the last line has two
+// (no more lines than before), or else brings the word before down with it
+function wrap(c, text, maxW, noWidow = false) {
+  const fill = (words, w) => {
+    const out = [];
+    let line = '';
+    words.forEach((wd) => {
+      const test = line ? line + ' ' + wd : wd;
+      if (line && c.measureText(test).width > w) { out.push(line); line = wd; } else line = test;
+    });
+    out.push(line);
+    return out;
+  };
+  const lonely = (ls) => ls.length > 1 && !ls[ls.length - 1].includes(' ');
   const lines = [];
   text.split('\n').forEach((para) => {
-    let line = '';
-    para.split(' ').forEach((w) => {
-      const test = line ? line + ' ' + w : w;
-      if (line && c.measureText(test).width > maxW) { lines.push(line); line = w; } else line = test;
-    });
-    lines.push(line);
+    const words = para.split(' ');
+    let ls = fill(words, maxW);
+    if (noWidow && lonely(ls)) {
+      for (let w = maxW - 3; w > maxW * 0.55; w -= 3) {
+        const t = fill(words, w);
+        if (t.length > ls.length) break;
+        if (!lonely(t)) { ls = t; break; }
+      }
+      if (lonely(ls)) {
+        const prev = ls[ls.length - 2], k = prev.lastIndexOf(' ');
+        const down = prev.slice(k + 1) + ' ' + ls[ls.length - 1];
+        if (k > 0 && c.measureText(down).width <= maxW) ls.splice(ls.length - 2, 2, prev.slice(0, k), down);
+      }
+    }
+    lines.push(...ls);
   });
   return lines;
 }
@@ -227,7 +249,7 @@ function textCells(c, text, x, y, w, px, lh, italic) {
   c.font = font(px);
   const cells = [];
   let at = 0;
-  wrap(c, text, w).forEach((l, r) => {
+  wrap(c, text, w, true).forEach((l, r) => {
     const cy = y + r * lh + bl;
     c.font = font(px);
     for (let k = 0; k < l.length; k++) {

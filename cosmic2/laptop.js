@@ -41,10 +41,10 @@ const Laptop = (() => {
       sides: null,
     };
     // the story: the iPad's (as told), or this one's own when no iPad is there
-    let mirror = { phase: 'idle', t0: performance.now(), idx: START_INDEX, a: null, rec: null };
+    let mirror = { phase: 'idle', t0: performance.now(), idx: START_INDEX, pos: START_INDEX, a: null, rec: null };
     const own = standalone ? new Story((m) => takeOwn(m)) : null;
     const ipadHere = () => !standalone || Link.other; // the iPad's heartbeat, not only its story messages
-    const story = () => (ipadHere() || !own ? mirror : { phase: own.phase, t0: own.t0, idx: own.idx, a: own.a, rec: own.rec });
+    const story = () => (ipadHere() || !own ? mirror : { phase: own.phase, t0: own.t0, idx: own.idx, pos: own.pos, a: own.a, rec: own.rec });
 
     function takeOwn(m) { if (!ipadHere()) apply(m, true); }
 
@@ -57,6 +57,7 @@ const Laptop = (() => {
     function apply(m, mine) {
       if (m.st && !mine) mirror = { ...mirror, ...m.st, t0: performance.now() - m.st.age * 1000 };
       if ('idx' in m && !mine) mirror.idx = m.idx;
+      if ('pos' in m && !mine) mirror.pos = m.pos;
       if (m.fx === 'pinch') v.flash = performance.now();
     }
 
@@ -98,7 +99,7 @@ const Laptop = (() => {
     function layoutPair(now, force) {
       const a = pics.get('a'), b = pics.get('b');
       if (!a || !b) return;
-      const aSmaller = ITEMS[a.target].value <= ITEMS[b.target].value;
+      const aSmaller = ITEMS[Math.round(a.target)].value <= ITEMS[Math.round(b.target)].value;
       const sides = aSmaller ? ['L', 'R'] : ['R', 'L'];
       if (!force && v.sides && v.sides[0] === sides[0]) return;
       v.sides = sides;
@@ -217,13 +218,14 @@ const Laptop = (() => {
         if (due && now - v.t0 > 900) { arrive(v.pendingRec, now); v.pendingRec = null; }
       }
 
-      // the pictures follow the fingers
+      // the pictures follow the fingers, between objects too (pos); a long way (a key, a jump) glides calmer
       const hero = pics.get('hero'), pb = pics.get('b');
-      if (v.phase === 'browse' && hero) hero.target = s.idx;
-      if (v.phase === 'pair' && pb) { pb.target = s.idx; layoutPair(now, false); }
+      const at = clamp(s.pos ?? s.idx, 0, N - 1);
+      if (v.phase === 'browse' && hero) hero.target = at;
+      if (v.phase === 'pair' && pb) { pb.target = at; layoutPair(now, false); }
       pics.forEach((p) => {
         const d = p.target - p.show;
-        p.show = Math.abs(d) < 0.003 ? p.target : follow(p.show, p.target, Math.abs(d) > 4 ? 6.5 : 4.8, dt);
+        p.show = Math.abs(d) < 0.003 ? p.target : follow(p.show, p.target, Math.abs(d) > 3 ? 6 : 11, dt);
         p.a = follow(p.a, p.ta, p.ta < p.a ? 7 : 5, dt);
         if (p.dying && p.a < 0.01) { pics.delete(p.key); return; }
         const cur = clamp(Math.round(p.show), 0, N - 1);

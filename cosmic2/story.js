@@ -24,19 +24,21 @@ class Story {
     this.phase = 'idle';
     this.t0 = performance.now();
     this.idx = START_INDEX;  // where the fingers are on the scale (an object)
+    this.pos = START_INDEX;  // the same, between objects: what the laptop shows as the fingers move
     this.a = null;           // the first one chosen
     this.rec = null;         // the postcard
     this.lastInput = this.t0;
   }
   age(now = performance.now()) { return (now - this.t0) / 1000; }
   state(now = performance.now()) {
-    return { phase: this.phase, age: this.age(now), idx: this.idx, a: this.a, rec: this.rec };
+    return { phase: this.phase, age: this.age(now), idx: this.idx, pos: this.pos, a: this.a, rec: this.rec };
   }
   go(phase, now = performance.now()) {
     this.phase = phase;
     this.t0 = now;
     this.lastInput = now;
     if (phase === 'idle' || phase === 'howto') { this.a = null; this.rec = null; this.idx = START_INDEX; }
+    this.pos = this.idx;
     this.emit({ st: this.state(now) });
   }
   tap(now = performance.now()) {
@@ -47,7 +49,17 @@ class Story {
     this.lastInput = now;
     if (!(this.phase === 'browse' || this.phase === 'pair') || i === this.idx) return;
     this.idx = i;
-    this.emit({ idx: i });
+    if (Math.abs(this.pos - i) >= 0.5) this.pos = i; // a key (not the fingers): the picture goes there too
+    this.emit({ idx: i, pos: this.pos });
+  }
+  // the fingers, between objects (the picture follows this; the object chosen is idx)
+  setPos(f, now = performance.now()) {
+    if (!(this.phase === 'browse' || this.phase === 'pair')) return;
+    f = Math.round(clamp(f, 0, N - 1) * 1000) / 1000;
+    this.lastInput = now;
+    if (f === this.pos) return;
+    this.pos = f;
+    this.emit({ pos: f });
   }
   step(d, now) { this.setIndex(this.idx + d, now); }
   pinch(now = performance.now()) {

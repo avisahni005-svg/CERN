@@ -23,8 +23,9 @@ middle: they slow down and the nearest card settles in the middle. Take the hand
 the drift. A fist turns the middle card over. Now and then a card turns over by itself (two at most).
 A new postcard comes in by opening a gap in the middle, then rising into it.
 
-On the iPad, pinches only count once hands have been in view for 5 s; the fingers glide through the objects
-rather than jump. Tuning: `IPAD` in `ipad.js` (span, hold, rate, graceMs), `STORY` in `story.js` (timings),
+On the iPad, pinches only count once hands have been in view for 5 s; the picture follows the fingers
+smoothly, between objects too. Descriptions never end on a line of one word. Tuning: `IPAD` in `ipad.js`
+(span, smooth, slack, follow, hold, graceMs), `STORY` in `story.js` (timings),
 `STEER`, `DRIFT`, `TURN` in `space.js`.
 
 ## The Mac app (screen 1, with Syphon)
