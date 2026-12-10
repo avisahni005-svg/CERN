@@ -15,8 +15,8 @@ const STORY = {
   howto: 5,                  // seconds on 2.2 / 1.2
   idleIn: 45,                // seconds with no hands in 2.3 → back to the start
   doneIn: 30,                // seconds with nobody at the end (2.7 / the postcards: no hands, no tap) → 2.1 / 1.1
-  card: { in: [0.15, 1.35], flip: [3, 4], leave: [5.2, 6.5], end: 6.9 },
-  arrive: 5.45,              // seconds into the card: it comes up onto the laptop
+  card: { end: 3.6 },        // the new postcard coming in (both screens show the postcards), then 'done'
+  arrive: 1.0,               // seconds after the second pinch: the new postcard comes up into the postcards
 };
 
 class Story {

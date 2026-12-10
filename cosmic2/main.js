@@ -21,7 +21,7 @@
   } else {
     pad = Ipad.create(cvI, (m) => Link.send(m), { master: true });
     // the laptop (re)joined: tell it where the story is
-    Link.init('ipad', (m) => pad.fromLaptop(m), () => setTimeout(() => Link.send({ st: pad.state() }), 300));
+    Link.init('ipad', (m) => pad.fromLaptop(m), () => setTimeout(() => { Link.send({ st: pad.state() }); Link.send({ wantCards: 1 }); }, 300));
   }
 
   loadAll();

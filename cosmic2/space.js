@@ -1,28 +1,22 @@
-// The postcards on the laptop (Figma 1.5, 1.6): every postcard made so far, scattered on cream, the one in
-// the middle bigger. The new one comes up from the bottom into a gap that opens in the middle.
+// The postcards (Figma 1.5, 1.6): every postcard made so far, scattered on cream, the one in the middle bigger.
+// The new one comes up from the bottom into a gap that opens in the middle.
 //
-// The hand comes from the iPad's camera (sent over while the iPad shows 2.7). With nobody there the row drifts
-// slowly from left to right, round and round. The hand steers it: hand on the right, the cards run right;
-// on the left, they run left; the further out, the faster. Hand in the middle: they slow down and the nearest
-// card settles in the middle. Take the hand away and they ease back into the drift. A fist turns the middle one over (its text side) and back; it turns
-// back by itself once it moves on. Now and then a card turns over by itself.
-// Without a camera: drag, the mouse wheel or ← →; a click or Space turns the middle one over.
-// The postcards are kept on the laptop (IndexedDB).
+// The same space shows on the iPad and on the laptop. The iPad leads: it is swiped (drag) and a card turned
+// over (tap) there, and it sends where it is about 30 times a second; the laptop follows it exactly. With nobody
+// touching, the row drifts slowly from left to right, round and round, and now and then a card turns over
+// by itself. Without an iPad the laptop leads itself: drag, the mouse wheel or ← →; a click or Space turns the
+// middle one over. The postcards are kept on the laptop (IndexedDB) and given to the iPad when it joins.
 
 'use strict';
 
-const Space = (() => {
+function makeSpace({ storeKey = 'cards', keep = true } = {}) {
   const CENTRE_H = 690;                    // the one in the middle (Figma 1.6: 480 × 720, 1.5: 432 × 648)
   const SIZES = [436, 400, 330, 308, 272]; // the others, scattered (heights)
   const BANDS = [450, 930];                // where the others sit, above and below the middle
   const ASPECT = CARD.w / CARD.h;
   const WRAP = 2;                          // from this many on, they go round and round (so they can always drift)
   const OMEGA = 7.5;                       // the spring that brings a card to rest (critically damped)
-  // the hand steers them: its place across the camera sets the speed. reach: how far from the middle (0 → 0.5)
-  // is full speed; dead: the still part in the middle (of reach); max: slots a second at full speed; curve > 1
-  // = finer near the middle; resp: how quickly the speed follows the hand; omega: the settle in the middle;
-  // coast: how quickly it goes back to the drift once the hand is gone
-  const STEER = { reach: 0.36, dead: 0.2, max: 3.2, curve: 1.6, resp: 3.2, omega: 6, coast: 1.3 };
+  const COAST = 1.3;                       // how quickly a let-go swipe settles into the drift
   const DRIFT = -0.3;                      // slots a second with nobody there: left to right, slowly
   const LET_GO = 2500;                     // after a key or a click, this long before they drift again
   const TURN = { every: [4000, 8000], hold: [3500, 6000], most: 2 }; // the cards that turn over by themselves
@@ -30,12 +24,12 @@ const Space = (() => {
   const FLIP = 0.72;
 
   let archive = [];                        // ring order: each new one goes in just after the middle one
-  let s = 0, v = 0, tgt = null, sT = null, lastInput = performance.now(), nextTurn = 0, holdUntil = 0;
+  let s = 0, v = 0, tgt = null, lastInput = performance.now(), nextTurn = 0, holdUntil = 0;
   const flips = new Map();
   let entry = null;                        // { t0, k, rec, s0 }: the new one coming up from the bottom
   let spread = 1;                          // the row spreads out a little while a new one comes in
   let shown = null;                        // { t0, out }: the space fading in (or out)
-  const hand = { at: 0, sx: 0.5, sy: 0.5, seen: false, seenA: 0, fist: false, fistA: 0, fistN: 0, openN: 0, goneN: 0, latched: false };
+  let lead = null;                         // the iPad's latest (when the laptop follows it): { m, at }
 
   /* ---------- kept here ---------- */
 
@@ -53,13 +47,15 @@ const Space = (() => {
       tx.oncomplete = () => resolve(r.result);
       tx.onerror = () => reject(tx.error);
     }));
+    if (!keep) return { get: () => Promise.resolve(undefined), set: () => Promise.resolve() };
     return {
       get: (k) => run('readonly', (st) => st.get(k)).catch(() => undefined),
       set: (k, val) => run('readwrite', (st) => st.put(val, k)).catch(() => undefined),
     };
   })();
   let saveTimer = 0;
-  const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => store.set('cards', archive), 400); };
+  const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => store.set(storeKey, archive), 400);
+    ver++; };
   const valid = (r) => r && typeof r.id === 'string' && BY_SLUG.has(r.a) && BY_SLUG.has(r.b);
 
   /* ---------- the cards, drawn once each (both faces) ---------- */
@@ -154,23 +150,6 @@ const Space = (() => {
     if (entry || dragging) return;
     const n = archive.length;
     if (n < 2) { tgt = 0; spring(dt); return; }
-    // a hand steers: right of the middle the cards run right (s falls), left they run left; in the middle
-    // (or a fist) they slow down and the nearest card settles in the middle
-    if (hand.seen) {
-      tgt = null;
-      const u = hand.fist ? 0 : clamp((hand.sx - 0.5) / STEER.reach, -1, 1), a = Math.abs(u);
-      if (a > STEER.dead) {
-        const want = -Math.sign(u) * STEER.max * Math.pow((a - STEER.dead) / (1 - STEER.dead), STEER.curve);
-        v += (want - v) * (1 - Math.exp(-dt * STEER.resp));
-        s += v * dt;
-        sT = null;
-      } else {
-        if (sT === null) sT = Math.round(s + clamp(v * 0.3, -0.9, 0.9)); // the card it would come to rest on
-        spring(dt, sT, STEER.omega);
-      }
-      return;
-    }
-    sT = null;
     // a key, a click, or the new one just in: rest on that card a moment
     if (tgt !== null) {
       tgt = bound(tgt);
@@ -179,7 +158,7 @@ const Space = (() => {
       return;
     }
     // nobody: whatever speed it has fades into the slow drift, left to right
-    v += (DRIFT - v) * (1 - Math.exp(-dt * STEER.coast));
+    v += (DRIFT - v) * (1 - Math.exp(-dt * COAST));
     s += v * dt;
   }
 
@@ -204,8 +183,7 @@ const Space = (() => {
   function draw(c, now, view, k) {
     const dt = lastFrame ? Math.min(0.1, (now - lastFrame) / 1000) : 1 / 60;
     lastFrame = now;
-    track(now);
-    move(now, dt);
+    if (following(now)) followStep(now, dt); else move(now, dt);
     const hiH = Math.round(Math.min(2000, CENTRE_H * k * 1.05)), loH = Math.round(clamp(Math.max(...SIZES) * k * 1.05, 200, 900));
     if (Math.abs(hiH - tex.hi) > 60) { tex.hi = hiH; caches.hi.clear(); }
     if (Math.abs(loH - tex.lo) > 40) { tex.lo = loH; caches.lo.clear(); }
@@ -220,7 +198,7 @@ const Space = (() => {
       g = glide(clamp(E / 0.9, 0, 1));
       s = mix(entry.s0, entry.k, g);
       spread = 1 + 0.22 * smooth(0.1, 0.8, E) * (1 - smooth(1.7, 2.4, E));
-      if (E > 2.45) { s = tgt = entry.k; v = 0; entry = null; g = 1; spread = 1; holdUntil = now + 5000; sT = null; } // it stays a moment
+      if (E > 2.45) { s = tgt = entry.k; v = 0; entry = null; g = 1; spread = 1; holdUntil = now + 5000; } // it stays a moment
     }
     const n = archive.length;
     if (n) {
@@ -238,7 +216,7 @@ const Space = (() => {
       list.sort((a, b) => (a.coming ? 1 : b.coming ? -1 : b.ad - a.ad));
       // the ones about to come in, ready before they do
       for (let j = Math.floor(s) - R - 4; j <= Math.ceil(s) + R + 4; j++) { const r = recAt(j); if (r) faces(r, 'lo', Math.abs(j - s) + 1); }
-      if (!shown || !shown.out) turnSome(list, now);
+      if ((!shown || !shown.out) && !following(now)) turnSome(list, now);
       list.forEach((sl) => {
         const rec = recAt(sl.k);
         let { x, y, w, h } = sl;
@@ -258,8 +236,10 @@ const Space = (() => {
         if (alpha <= 0.002 || x + w / 2 < view.x0 - 20 || x - w / 2 > view.x1 + 20) return;
         const f = flips.get(sl.k);
         // turned over: back again when its time is up (by itself) or once it has moved on (by a fist)
-        if (f && f.to && now - f.t0 > FLIP * 1000 && (f.until ? now > f.until : sl.ad > 0.5)) flips.set(sl.k, { from: true, to: false, t0: now });
-        else if (f && !f.to && now - f.t0 > FLIP * 1000) flips.delete(sl.k);
+        if (!following(now)) {
+          if (f && f.to && now - f.t0 > FLIP * 1000 && (f.until ? now > f.until : sl.ad > 0.5)) flips.set(sl.k, { from: true, to: false, t0: now });
+          else if (f && !f.to && now - f.t0 > FLIP * 1000) flips.delete(sl.k);
+        }
         const { text, sx, lift } = faceNow(sl.k, now);
         const big = sl.coming || sl.ad < 1.25;
         const tx = (big && faces(rec, 'hi', sl.ad)) || faces(rec, 'lo', sl.ad);
@@ -276,58 +256,67 @@ const Space = (() => {
 
     makeNext();
 
-    // the hand, where the camera sees it: a red ring that closes to a dot for a fist
-    hand.seenA = follow(hand.seenA, hand.seen ? 1 : 0, 8, dt);
-    hand.fistA = follow(hand.fistA, hand.fist ? 1 : 0, 12, dt);
-    hand.dx = follow(hand.dx ?? hand.sx, hand.sx, 14, dt);
-    hand.dy = follow(hand.dy ?? hand.sy, hand.sy, 14, dt);
-    if (hand.seenA > 0.01) {
-      const hx = mix(view.x0, view.x1, hand.dx), hy = mix(view.y0, view.y1, hand.dy);
-      c.globalAlpha = 0.9 * hand.seenA * fadeOut;
-      c.strokeStyle = RED;
-      c.fillStyle = RED;
-      c.lineWidth = 4;
-      c.beginPath();
-      c.arc(hx, hy, mix(26, 18, hand.fistA), 0, Math.PI * 2);
-      c.stroke();
-      c.globalAlpha = hand.seenA * hand.fistA * fadeOut;
-      c.fill();
-      c.globalAlpha = 1;
-    }
   }
 
-  /* ---------- the hand ---------- */
+  /* ---------- leading and following ---------- */
 
-  // the iPad sends { x, y, fist } (x mirrored, 0 → 1 across its camera) about 20 times a second, or null
-  // when it sees no hand; nothing for a moment (the iPad moved on, or the link) = no hand
-  function track(now) {
-    if (hand.seen && now - hand.at > 700) { hand.seen = false; hand.fist = false; hand.fistN = 0; hand.latched = false; }
+  // the leader (the iPad) says where it is; the follower (the laptop) shows just that
+  let ver = 0, sentVer = -1, sentCardsAt = 0;
+  function snapshot(now = performance.now()) {
+    const fl = [];
+    flips.forEach((f, k) => fl.push([k, f.from ? 1 : 0, f.to ? 1 : 0, Math.round(now - f.t0), f.until ? Math.round(f.until - now) : null]));
+    return {
+      s: +s.toFixed(4), v: +v.toFixed(4), fl, n: archive.length,
+      e: entry ? { k: entry.k, id: entry.rec.id, age: Math.round(now - entry.t0), s0: +entry.s0.toFixed(4) } : null,
+      sh: shown ? { age: Math.round(now - shown.t0), out: shown.out ? 1 : 0 } : null,
+    };
   }
-  function handFromIpad(h, now = performance.now()) {
-    hand.at = now;
-    if (!h) {
-      if (++hand.goneN > 2) { hand.seen = false; hand.fist = false; }
-      hand.fistN = 0;
-      if (++hand.openN > 2) hand.latched = false;
-      return;
+  // the cards in order, when they have changed (and now and then anyway): null when there is nothing new
+  function cardsToSend(now = performance.now()) {
+    if (ver === sentVer && now - sentCardsAt < 2500) return null;
+    sentVer = ver; sentCardsAt = now;
+    return archive.map(({ id, a, b, time }) => ({ id, a, b, time }));
+  }
+  const following = (now) => !!lead && now - lead.at < 1500;
+  function follow(m, now = performance.now()) {
+    lead = { m, at: now };
+    flips.clear();
+    m.fl.forEach(([k, from, to, age, left]) => flips.set(k, { from: !!from, to: !!to, t0: now - age, until: left === null ? 0 : now + left }));
+    if (m.e && (!entry || entry.rec.id !== m.e.id)) {
+      const rec = archive.find((r) => r.id === m.e.id);
+      if (rec && recAt(m.e.k) === rec) entry = { t0: now - m.e.age, k: m.e.k, rec, s0: m.e.s0 };
     }
-    hand.goneN = 0;
-    if (!hand.seen) { hand.sx = h.x; hand.sy = h.y; }
-    hand.seen = true;
-    hand.sx = mix(hand.sx, h.x, 0.5);
-    hand.sy = mix(hand.sy, h.y, 0.5);
-    lastInput = now;
-    if (h.fist) {
-      hand.openN = 0;
-      if (++hand.fistN >= 2 && !hand.latched) {
-        hand.latched = true; hand.fist = true;
-        sT = Math.round(s);                    // it stops on the middle card while that turns
-        flipCentre(now, true);
-      }
-      return;
+    if (m.sh) {
+      const t0 = now - m.sh.age;
+      if (!shown || shown.out !== !!m.sh.out || Math.abs(shown.t0 - t0) > 40) { if (!shown) lastFrame = 0; shown = { t0, out: !!m.sh.out }; }
     }
-    hand.fistN = 0;
-    if (++hand.openN > 2) { hand.latched = false; hand.fist = false; }
+  }
+  function followStep(now, dt) {
+    if (entry) return;
+    const m = lead.m, ahead = clamp((now - lead.at) / 1000, 0, 0.12);
+    const to = m.s + m.v * ahead;
+    if (Math.abs(to - s) > 2.5) s = to;
+    else s += (to - s) * (1 - Math.exp(-dt * 20));
+    v = m.v;
+  }
+  // the leader's cards: taken in its order; any of ours it does not have yet go on the end (and are returned
+  // to the caller, to give back to it)
+  function takeCards(list) {
+    const ok = list.filter(valid), ids = new Set(ok.map((r) => r.id));
+    const extra = archive.filter((r) => !ids.has(r.id));
+    const same = extra.length === 0 && ok.length === archive.length && ok.every((r, i) => r.id === archive[i].id);
+    if (!same) { archive = ok.concat(extra); save(); }
+    return extra;
+  }
+  // cards from the laptop (the leader keeps its own order; ones it did not have go on the end)
+  function mergeCards(list) {
+    const have = new Set(archive.map((r) => r.id));
+    const add = list.filter((r) => valid(r) && !have.has(r.id));
+    if (!add.length) return;
+    const was = archive.length;
+    archive = archive.concat(add);
+    if (!was) s = tgt = Math.max(0, archive.length - 1);
+    save();
   }
 
   /* ---------- mouse and keys ---------- */
@@ -340,7 +329,7 @@ const Space = (() => {
     const dx = x - dragX;
     dragX = x;
     moved += Math.abs(dx);
-    const ds = -dx / 330;
+    const ds = -dx / 430;               // x in design pixels: about one card a swipe across the middle
     s += ds;
     if (!wraps()) s = clamp(s, -0.3, Math.max(0, archive.length - 1) + 0.3);
     v = mix(v, ds / Math.max((now - dragT) / 1000, 1 / 120), 0.4);
@@ -419,16 +408,18 @@ const Space = (() => {
   }
 
   async function init() {
-    const kept = await store.get('cards');
+    const kept = await store.get(storeKey);
     if (Array.isArray(kept)) archive = kept.filter(valid);
     s = tgt = Math.max(0, archive.length - 1);
   }
 
   return {
-    init, show, hide, hidden, arrive, has, draw, key, pointerDown, pointerMove, pointerUp, wheel, handFromIpad, flipCentre,
+    init, show, hide, hidden, arrive, has, draw, key, pointerDown, pointerMove, pointerUp, wheel, flipCentre,
+    snapshot, cardsToSend, follow, following, takeCards, mergeCards,
     idle: (now) => (now - lastInput) / 1000,
     get archive() { return archive; },
     get entering() { return !!entry; },
     get pos() { return s; },
   };
-})();
+}
+const Space = makeSpace(); // the laptop's

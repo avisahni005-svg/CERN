@@ -51,7 +51,10 @@ const Laptop = (() => {
     // a message from the iPad
     function take(m) {
       if (!m) return;
-      if ('hand' in m) { if (v.phase === 'space') Space.handFromIpad(m.hand); return; }
+      // the postcards: the iPad leads (where it is, its cards in order); it asks for ours when it starts
+      if (m.gal) { Space.follow(m.gal); return; }
+      if (m.galCards) { const extra = Space.takeCards(m.galCards); if (extra.length) send({ cards: extra }); return; }
+      if (m.wantCards) { send({ cards: Space.archive }); return; }
       if ('fingers' in m) { fingers.got = m.fingers; fingers.at = performance.now(); if (m.fingers && m.fingers.hold) fingers.lastHold = m.fingers.hold.at; return; }
       apply(m, false);
     }
@@ -187,7 +190,7 @@ const Laptop = (() => {
         pics.forEach((p) => dropPic(p, now));
         v.ruler.out = v.ruler.out || now;
         v.creamTarget = 1;
-        setTimeout(() => { if (v.phase === 'space') Space.show(performance.now()); }, 450);
+        setTimeout(() => { if (v.phase === 'space' && !Space.following(performance.now())) Space.show(performance.now()); }, 450);
         if (s.rec) v.pendingRec = s.rec;
       }
     }
@@ -197,6 +200,8 @@ const Laptop = (() => {
     function arrive(rec, now) {
       if (v.arrived.has(rec.id)) return;
       v.arrived.add(rec.id);
+      // with the iPad leading, it brings the new one in (and sends it over); the laptop keeps it and saves it
+      if (ipadHere()) { if (!Space.has(rec.id)) savePostcard(rec); return; }
       if (Space.arrive(rec, now)) savePostcard(rec);
     }
 
@@ -275,7 +280,8 @@ const Laptop = (() => {
 
       // the sound follows the picture along the scale (1.3, 1.4)
       const zoomed = pics.get('b') || pics.get('hero');
-      Sound.set(zoomed ? zoomed.show / (N - 1) : 0.5, (v.phase === 'browse' || v.phase === 'pair') && !!zoomed, now);
+      if (v.phase === 'space') Sound.set(0.93, true, now, true); // the postcards: a calm, deep piece
+      else Sound.set(zoomed ? zoomed.show / (N - 1) : 0.5, (v.phase === 'browse' || v.phase === 'pair') && !!zoomed, now);
       if (Sound.blocked) {
         // a browser plays no sound until someone has clicked on the page once (the Mac app needs no click)
         c.font = font(14);
@@ -418,7 +424,7 @@ const Laptop = (() => {
       if (e.key === 'q' || e.key === 'Q') { v.qrForce = v.qrForce === null ? !(v.qrA > 0.5) : null; return true; }
       if (v.phase === 'space') {
         touched();
-        if (Space.key(e)) return true;
+        if (!Space.following(performance.now()) && Space.key(e)) return true;
         if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') { input('reset'); return true; }
         if (e.key === 's' || e.key === 'S') { const r = Space.archive[Space.archive.length - 1]; if (r) savePostcard(r, true); return true; }
         return false;
@@ -433,12 +439,12 @@ const Laptop = (() => {
     Sound.make();
     ['pointerdown', 'keydown', 'touchend'].forEach((ev) => document.addEventListener(ev, () => Sound.unlock(), true));
     canvas.addEventListener('pointerdown', (e) => {
-      if (v.phase === 'space') { touched(); canvas.setPointerCapture(e.pointerId); Space.pointerDown(e.clientX); }
+      if (v.phase === 'space') { touched(); if (Space.following(performance.now())) return; canvas.setPointerCapture(e.pointerId); Space.pointerDown(stage.toDesign(e.offsetX, e.offsetY)[0]); }
       else if (v.phase === 'idle' && !ipadHere() && standalone) input('tap');
     });
-    canvas.addEventListener('pointermove', (e) => { if (v.phase === 'space') { if (e.buttons) touched(); Space.pointerMove(e.clientX); } });
+    canvas.addEventListener('pointermove', (e) => { if (v.phase === 'space') { if (e.buttons) touched(); Space.pointerMove(stage.toDesign(e.offsetX, e.offsetY)[0]); } });
     canvas.addEventListener('pointerup', () => { if (v.phase === 'space') Space.pointerUp(); });
-    canvas.addEventListener('wheel', (e) => { if (v.phase === 'space') { e.preventDefault(); touched(); Space.wheel(e.deltaX || e.deltaY); } }, { passive: false });
+    canvas.addEventListener('wheel', (e) => { if (v.phase === 'space') { e.preventDefault(); touched(); if (!Space.following(performance.now())) Space.wheel(e.deltaX || e.deltaY); } }, { passive: false });
 
     // the real font has arrived: the same words, laid out again in it
     onFont(() => {
@@ -451,7 +457,7 @@ const Laptop = (() => {
     return {
       stage, frame, key, take,
       resize: () => stage.resize(),
-      wantState: () => send({ want: 1 }),
+      wantState: () => { send({ want: 1 }); send({ cards: Space.archive }); },
       get phase() { return v.phase; },
     };
   }

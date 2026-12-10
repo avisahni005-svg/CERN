@@ -9,33 +9,32 @@ Built from the Figma board *Cosmic Scale (Copy)*. Two screens tell one story:
 | after 5 s | 1.3 the object, its size and description, the ruler | 2.3 the camera with both index fingers tracked |
 | Index fingers apart / together | bigger / smaller objects | |
 | Pinch | 1.4 the first object stays, the second one next to it | the first object is locked (shown at the bottom) |
-| Pinch again | 1.5 the postcards space; the new card comes up from below at about 5.5 s | 2.4 the postcard (text) → after 3 s it flips (2.5, the pictures) → it leaves upwards (2.6) |
-| | 1.6 the postcards: the hand in front of the iPad steers them (right / left), a fist turns one over | 2.7 MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART (its camera follows the hand) |
-| Tap 2.7 | 1.2 again | 2.2 again |
+| Pinch again | 1.5 the postcards; the new card opens a gap in the middle and rises into it | the same postcards, the same moment (the iPad leads, the laptop follows it exactly) |
+| | 1.6 the postcards, following the iPad | swipe to move along, tap to turn the middle card over |
+| 30 s with nobody touching the iPad | 1.1 again | 2.1 again |
 
-2.7 and the postcards stay until someone taps the iPad, or 30 s with nobody there (no hand in front of the
-iPad, nobody at the laptop's mouse or keys): then both go back to the start (1.1 / 2.1). `STORY.doneIn` in `story.js`. Only the iPad's camera is used.
+There is no hand tracking in the postcards: they are swiped and turned on the iPad's screen, and the laptop shows
+exactly what the iPad shows (it sends where it is about 30 times a second). Without an iPad the laptop leads
+itself (drag, the wheel or ← →; a click or Space turns the middle one over). The laptop keeps the postcards and
+gives them to the iPad when it joins. Only the iPad's camera is used. `STORY.doneIn` in `story.js`.
 
 The postcard text uses the two objects chosen (the bigger first), their ratio and the date and time. Every
-postcard is kept on the laptop and saved as two PNGs (front and back, 300 dpi). In the postcards space the row
-drifts slowly from left to right, round and round. A hand in front of the iPad steers it: hand on the right,
-the cards run right; hand on the left, they run left; the further from the middle, the faster. Hand in the
-middle: they slow down and the nearest card settles in the middle. Take the hand away and they ease back into
-the drift. A fist turns the middle card over. Now and then a card turns over by itself (two at most).
-A new postcard comes in by opening a gap in the middle, then rising into it.
+postcard is kept on the laptop and saved as two PNGs (front and back, 300 dpi). With nobody touching, the row
+drifts slowly from left to right, round and round, and now and then a card turns over by itself (two at most).
 
 On the iPad, pinches only count once hands have been in view for 5 s, and once held for 1.5 s (a red ring
 fills round the pinch, on both screens; the laptop shows the fingers over its picture too); the picture follows the fingers
 smoothly, between objects too. Descriptions never end on a line of one word. Tuning: `IPAD` in `ipad.js`
 (span, smooth, slack, follow, hold, graceMs, pinchHold), `STORY` in `story.js` (timings),
-`STEER`, `DRIFT`, `TURN` in `space.js`.
+`DRIFT`, `TURN` in `space.js`.
 
 ## Sound (the laptop)
 
 While the fingers zoom (1.3, 1.4) the laptop plays a sound made as it goes (Web Audio, no recordings; `audio.js`).
 It follows the picture along the scale as a spectrum, the layers overlapping: melodic static at the smallest
 (hiss and crackle with notes ringing out of it), crickets, running water and birds around our own size, wind,
-then a deep drone with slow low notes at the largest. It fades out on the other screens. M turns it off and on.
+then a low string section with horns and a deep drum at the largest. In the postcards a calmer piece of the
+same plays (no drum, slower). It is silent on the other screens. M turns it off and on.
 The Mac app plays it straight away; a browser needs one click on the laptop page first (it says so).
 
 ## Hands in low light

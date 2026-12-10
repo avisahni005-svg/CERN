@@ -6,9 +6,10 @@
 //   small          insects: crickets
 //   our size       nature: running water and birds
 //   big            wind, deeper the bigger
-//   the largest    a deep instrumental drone, with slow low notes swelling out of it (deeper the larger)
+//   the largest    a low string section, horns swelling, a deep drum far off (deeper the larger)
 //
-// The layers overlap, so between two there is some of both. M turns it off and on.
+// The layers overlap, so between two there is some of both. In the postcards: the largest's piece alone,
+// calmer (no drum, fewer horns, slower chords). M turns it off and on.
 
 'use strict';
 
@@ -20,7 +21,7 @@ const Sound = (() => {
   const PENTA = [440, 523.25, 587.33, 659.25, 783.99, 880]; // A minor pentatonic: the notes in the static
 
   let ctx = null, master = null, verb = null, parts = null, on = false, muted = false, z = 0.5, zs = null, offAt = 0;
-  let blocked = false;
+  let blocked = false, calm = null, switchAt = -1e9;
   const bump = (x, c, w) => { const d = Math.min(1, Math.abs(x - c) / w); return 0.5 * (1 + Math.cos(Math.PI * d)); };
   const rnd = (a, b) => a + Math.random() * (b - a);
   const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -346,7 +347,7 @@ const Sound = (() => {
     }
     return {
       out,
-      update(zz, w, t) {
+      update(zz, w, t, quiet) {
         const deep = sm(0.72, 1, zz);                        // the largest: lower, darker, more weight
         to(lp.frequency, 900 - 700 * deep, 0.4);
         to(bodyF.frequency, 220 - 120 * deep, 0.4);
@@ -355,14 +356,15 @@ const Sound = (() => {
         to(notes[2].g.gain, 0.6 * (1 - 0.4 * deep), 0.6);
         if (w < 0.08) return;
         if (t > nextChord) {
-          nextChord = t + rnd(7, 11);
+          nextChord = t + (quiet ? rnd(12, 17) : rnd(7, 11));
           chord = (chord + 1 + (Math.random() < 0.25 ? 1 : 0)) % CHORDS.length;
           const down = deep > 0.55 ? 0.5 : 1;                // at the very end the whole section drops an octave
           notes.forEach((nn, i) => nn.oscs.forEach((o) => o.frequency.setTargetAtTime(CHORDS[chord][i] * (i ? down : 1), t, 1.4)));
           sub.frequency.setTargetAtTime(CHORDS[chord][0], t, 1.4);
         }
-        if (t > nextHorn) { nextHorn = t + rnd(5, 9); horn(t + 0.05, deep); }
-        if (deep > 0.3 && t > nextDrum) { nextDrum = t + rnd(6, 12); drum(t + 0.05, deep); }
+        to(extra.gain, quiet ? 0.45 : 0.8, 1);
+        if (t > nextHorn) { nextHorn = t + (quiet ? rnd(10, 16) : rnd(5, 9)); horn(t + 0.05, deep); }
+        if (!quiet && deep > 0.3 && t > nextDrum) { nextDrum = t + rnd(6, 12); drum(t + 0.05, deep); }
       },
     };
   }
@@ -391,17 +393,21 @@ const Sound = (() => {
   }
 
   // every frame: where the picture is on the scale (0 → 1), and whether to sound at all
-  function set(pos, want, now = performance.now()) {
+  // calm: the postcards (the deep piece alone, gentler: no drum, fewer horns, slower chords)
+  function set(pos, want, now = performance.now(), isCalm = false) {
     if (!ctx) return;
+    // from the zoom to the postcards (or back): a short dip, then straight there (not through the whole scale)
+    if (isCalm !== calm) { if (calm !== null && on) switchAt = now; calm = isCalm; }
+    const switching = now - switchAt < 900;
     on = want && !muted;
     if (on && ctx.state === 'suspended') { ctx.resume().then(() => { blocked = false; }, () => { blocked = true; }); }
     if (on) offAt = 0; else if (!offAt) offAt = now;
     if (!on && offAt && now - offAt > 4000 && ctx.state === 'running') { ctx.suspend(); return; } // quiet: rest
     const t = ctx.currentTime;
-    to(master.gain, on ? VOL : 0, on ? 0.5 : 0.35, 0.0005);
+    to(master.gain, on && !switching ? VOL : 0, switching ? 0.12 : on ? 0.5 : 0.35, 0.0005);
     if (ctx.state !== 'running') return;
     z = clamp(pos, 0, 1);
-    zs = zs === null ? z : zs + (z - zs) * 0.2;
+    zs = zs === null || (switching && now - switchAt > 450) ? z : zs + (z - zs) * 0.2;
     const w = {};
     let sum = 0;
     Object.entries(LAYERS).forEach(([k, [c, hw]]) => { w[k] = bump(zs, c, hw); sum += w[k] * w[k]; });
@@ -409,7 +415,7 @@ const Sound = (() => {
     Object.keys(parts).forEach((k) => {
       const p = parts[k], g = w[k] * norm * LEVEL[k];
       to(p.out.gain, g, 0.12, 0.004);
-      if (g > 0.003) p.update(zs, w[k] * norm, t);
+      if (g > 0.003) p.update(zs, w[k] * norm, t, calm);
     });
   }
 
