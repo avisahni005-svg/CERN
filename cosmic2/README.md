@@ -13,7 +13,8 @@ Built from the Figma board *Cosmic Scale (Copy)*. Two screens tell one story:
 | | 1.6 the postcards: the hand in front of the iPad steers them (right / left), a fist turns one over | 2.7 MAKE A FIST TO FLIP CARD / TAP HERE TO RESTART (its camera follows the hand) |
 | Tap 2.7 | 1.2 again | 2.2 again |
 
-2.7 and the postcards stay until someone taps the iPad (no timer). Only the iPad's camera is used.
+2.7 and the postcards stay until someone taps the iPad, or 30 s with nobody there (no hand in front of the
+iPad, nobody at the laptop's mouse or keys): then both go back to the start (1.1 / 2.1). `STORY.doneIn` in `story.js`. Only the iPad's camera is used.
 
 The postcard text uses the two objects chosen (the bigger first), their ratio and the date and time. Every
 postcard is kept on the laptop and saved as two PNGs (front and back, 300 dpi). In the postcards space the row

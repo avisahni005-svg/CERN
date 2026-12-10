@@ -391,10 +391,20 @@ const Laptop = (() => {
       if (kind === 'pinch') own.pinch(now);
       if (kind === 'step') own.step(d, now);
       if (kind === 'reset') own.reset(now);
+      if (kind === 'touch') own.touch(now);
+    }
+    // someone at the laptop, in the postcards: not nobody (the story goes back to the start after a while)
+    let touchedAt = 0;
+    function touched() {
+      const now = performance.now();
+      if (now - touchedAt < 1000) return;
+      touchedAt = now;
+      input('touch');
     }
     function key(e) {
       if (e.key === 'q' || e.key === 'Q') { v.qrForce = v.qrForce === null ? !(v.qrA > 0.5) : null; return true; }
       if (v.phase === 'space') {
+        touched();
         if (Space.key(e)) return true;
         if (e.key === 'Enter' || e.key === 'r' || e.key === 'R') { input('reset'); return true; }
         if (e.key === 's' || e.key === 'S') { const r = Space.archive[Space.archive.length - 1]; if (r) savePostcard(r, true); return true; }
@@ -408,12 +418,12 @@ const Laptop = (() => {
       return false;
     }
     canvas.addEventListener('pointerdown', (e) => {
-      if (v.phase === 'space') { canvas.setPointerCapture(e.pointerId); Space.pointerDown(e.clientX); }
+      if (v.phase === 'space') { touched(); canvas.setPointerCapture(e.pointerId); Space.pointerDown(e.clientX); }
       else if (v.phase === 'idle' && !ipadHere() && standalone) input('tap');
     });
-    canvas.addEventListener('pointermove', (e) => { if (v.phase === 'space') Space.pointerMove(e.clientX); });
+    canvas.addEventListener('pointermove', (e) => { if (v.phase === 'space') { if (e.buttons) touched(); Space.pointerMove(e.clientX); } });
     canvas.addEventListener('pointerup', () => { if (v.phase === 'space') Space.pointerUp(); });
-    canvas.addEventListener('wheel', (e) => { if (v.phase === 'space') { e.preventDefault(); Space.wheel(e.deltaX || e.deltaY); } }, { passive: false });
+    canvas.addEventListener('wheel', (e) => { if (v.phase === 'space') { e.preventDefault(); touched(); Space.wheel(e.deltaX || e.deltaY); } }, { passive: false });
 
     // the real font has arrived: the same words, laid out again in it
     onFont(() => {

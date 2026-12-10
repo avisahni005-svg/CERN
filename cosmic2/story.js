@@ -14,6 +14,7 @@
 const STORY = {
   howto: 5,                  // seconds on 2.2 / 1.2
   idleIn: 45,                // seconds with no hands in 2.3 → back to the start
+  doneIn: 30,                // seconds with nobody at the end (2.7 / the postcards: no hands, no tap) → 2.1 / 1.1
   card: { in: [0.15, 1.35], flip: [3, 4], leave: [5.2, 6.5], end: 6.9 },
   arrive: 5.45,              // seconds into the card: it comes up onto the laptop
 };
@@ -85,6 +86,7 @@ class Story {
     if (this.phase === 'howto' && age > STORY.howto) this.go('browse', now);
     else if (this.phase === 'card' && age > STORY.card.end) this.go('done', now);
     else if ((this.phase === 'browse' || this.phase === 'pair') && (now - this.lastInput) / 1000 > STORY.idleIn) this.go('idle', now);
+    else if (this.phase === 'done' && (now - this.lastInput) / 1000 > STORY.doneIn) this.go('idle', now);
   }
   reset(now) { this.go('idle', now); }
 }

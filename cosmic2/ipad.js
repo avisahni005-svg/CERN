@@ -19,7 +19,7 @@ const IPAD = {
   ring: { x: 840.5, y: 644.5, r: [209, 143] },
   tap: { text: 'Tap to Start', px: 19, lh: 23 },
   // the fingers: index tips this far apart (as a share of the box's width) = the smallest … the biggest
-  span: [0.06, 0.9],
+  span: [0.08, 0.9],
   // the picture follows the fingers smoothly, between objects too; the object chosen changes once it is
   // over the halfway mark by a little (hold)
   smooth: 11,                 // how quickly the measured distance follows the camera (lower = calmer)
@@ -278,10 +278,11 @@ const Ipad = (() => {
     function fingersTo(d, now) {
       const dt = clamp((now - (v.fLast || now - 16)) / 1000, 0.004, 0.1);
       v.fLast = now;
-      const u = clamp((d - IPAD.span[0]) / (IPAD.span[1] - IPAD.span[0]), 0, 1);
-      const tf = u * (N - 1);
+      // past either end counts as further still, so the slack cannot keep it short of the first or last
+      const u = (d - IPAD.span[0]) / (IPAD.span[1] - IPAD.span[0]);
+      const tf = clamp(u * (N - 1), -1, N);
       if (v.cur === null) { v.cur = story.pos; v.aim = v.cur; }
-      v.aim = clamp(v.aim, tf - IPAD.slack, tf + IPAD.slack);
+      v.aim = clamp(clamp(v.aim, tf - IPAD.slack, tf + IPAD.slack), 0, N - 1);
       const step = IPAD.rate * dt;
       if (v.aimWas === undefined || Math.abs(v.aim - v.aimWas) > 0.25) { v.aimWas = v.aim; v.movedAt = now; }
       v.cur += clamp((v.aim - v.cur) * (1 - Math.exp(-IPAD.follow * dt)), -step, step);
