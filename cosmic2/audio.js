@@ -15,13 +15,16 @@
 
 const Sound = (() => {
   // [centre, half-width] on the scale: how much a layer sounds falls off as a raised cosine from its centre
-  const LAYERS = { static: [0, 0.42], insects: [0.36, 0.24], nature: [0.53, 0.22], wind: [0.69, 0.24], drone: [1, 0.44] };
+  const LAYERS = { static: [0, 0.5], insects: [0.36, 0.3], nature: [0.53, 0.28], wind: [0.69, 0.3], drone: [1, 0.5] };
+  // how gently it all moves: the place on the scale glides (s), a layer's loudness follows (s), fading in and
+  // out of the zoom (s), and from the zoom to the postcards: out, then in again (s)
+  const EASE = { glide: 0.9, layer: 0.45, fadeIn: 1.0, fadeOut: 0.7, swap: 1.7 };
   const VOL = 0.75;
   const LEVEL = { static: 0.75, insects: 2.2, nature: 1.35, wind: 1.05, drone: 0.36 }; // so each is about as loud
   const PENTA = [440, 523.25, 587.33, 659.25, 783.99, 880]; // A minor pentatonic: the notes in the static
 
   let ctx = null, master = null, verb = null, parts = null, on = false, muted = false, z = 0.5, zs = null, offAt = 0;
-  let blocked = false, calm = null, switchAt = -1e9;
+  let blocked = false, calm = null, switchAt = -1e9, lastSet = 0;
   const bump = (x, c, w) => { const d = Math.min(1, Math.abs(x - c) / w); return 0.5 * (1 + Math.cos(Math.PI * d)); };
   const rnd = (a, b) => a + Math.random() * (b - a);
   const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -68,15 +71,15 @@ const Sound = (() => {
   // a stream: noise in a few bands, each band's loudness flickering on its own (the babble of water over
   // stones), a low rush under it, and the odd soft drip; no tones, so no bubbles
   const stream = () => buffer(6.3, (L, R, sr, n) => {
-    const bands = [[320, 1.2, 0.55], [700, 1.4, 0.7], [1500, 1.6, 0.55], [3100, 1.8, 0.32], [6000, 2, 0.12]];
+    const bands = [[260, 1.1, 0.6], [560, 1.3, 0.7], [1150, 1.5, 0.45], [2300, 1.7, 0.18]]; // gentle: little up high
     const bq = (f, q) => { const w = 2 * Math.PI * f / sr, a = Math.sin(w) / (2 * q), a0 = 1 + a; return [a / a0, 0, -a / a0, -2 * Math.cos(w) / a0, (1 - a) / a0]; };
     [L, R].forEach((out) => {
       bands.forEach(([f, q, g]) => {
         const [b0, b1, b2, a1, a2] = bq(f * rnd(0.9, 1.1), q);
         let x1 = 0, x2 = 0, y1 = 0, y2 = 0, env = 0, aim = 0, next = 0;
         for (let i = 0; i < n; i++) {
-          if (i >= next) { aim = Math.pow(Math.random(), 1.6); next = i + Math.floor(sr * rnd(0.025, 0.11)); }
-          env += (aim - env) * 0.0016;
+          if (i >= next) { aim = 0.3 + 0.7 * Math.pow(Math.random(), 1.3); next = i + Math.floor(sr * rnd(0.06, 0.22)); }
+          env += (aim - env) * 0.0007;          // a slow, soft babble
           const x = Math.random() * 2 - 1, y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
           x2 = x1; x1 = x; y2 = y1; y1 = y;
           out[i] += y * g * (0.25 + env);
@@ -84,8 +87,8 @@ const Sound = (() => {
       });
       let lo = 0;
       for (let i = 0; i < n; i++) { lo += ((Math.random() * 2 - 1) - lo) * 0.02; out[i] += lo * 1.6; }
-      for (let k = 0; k < 60; k++) {
-        const at = Math.floor(Math.random() * n), f = rnd(1800, 4200), d = rnd(0.002, 0.006), a = rnd(0.02, 0.06);
+      for (let k = 0; k < 22; k++) {
+        const at = Math.floor(Math.random() * n), f = rnd(1400, 2800), d = rnd(0.003, 0.008), a = rnd(0.01, 0.03);
         for (let j = 0; j < d * 4 * sr && at + j < n; j++) out[at + j] += a * Math.exp(-j / (d * sr)) * Math.sin(2 * Math.PI * f * j / sr) * (Math.random() * 0.6 + 0.4);
       }
     });
@@ -208,8 +211,9 @@ const Sound = (() => {
   function makeNature(nb) {
     const out = layer(0.22);
     const wsrc = loop(stream());
-    const wg = ctx.createGain(); wg.gain.value = 0.8;
-    wsrc.connect(wg); wg.connect(out);
+    const soft = ctx.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 2400; soft.Q.value = 0.5;
+    const wg = ctx.createGain(); wg.gain.value = 0.6;
+    wsrc.connect(soft); soft.connect(wg); wg.connect(out);
     const birds = ctx.createGain(); birds.gain.value = 0.9;
     const bverb = ctx.createGain(); bverb.gain.value = 0.35; // birds sound further off: more of them in the room
     birds.connect(out); birds.connect(bverb); bverb.connect(verb);
@@ -396,25 +400,30 @@ const Sound = (() => {
   // calm: the postcards (the deep piece alone, gentler: no drum, fewer horns, slower chords)
   function set(pos, want, now = performance.now(), isCalm = false) {
     if (!ctx) return;
-    // from the zoom to the postcards (or back): a short dip, then straight there (not through the whole scale)
+    const dt = clamp((now - (lastSet || now - 16)) / 1000, 0.001, 0.1);
+    lastSet = now;
+    // from the zoom to the postcards (or back): fades out, then in again there (not through the whole scale)
     if (isCalm !== calm) { if (calm !== null && on) switchAt = now; calm = isCalm; }
-    const switching = now - switchAt < 900;
+    const sinceSwap = (now - switchAt) / 1000, switching = sinceSwap < EASE.swap;
+    const wasQuiet = !on && offAt && now - offAt > 800;
     on = want && !muted;
     if (on && ctx.state === 'suspended') { ctx.resume().then(() => { blocked = false; }, () => { blocked = true; }); }
     if (on) offAt = 0; else if (!offAt) offAt = now;
     if (!on && offAt && now - offAt > 4000 && ctx.state === 'running') { ctx.suspend(); return; } // quiet: rest
     const t = ctx.currentTime;
-    to(master.gain, on && !switching ? VOL : 0, switching ? 0.12 : on ? 0.5 : 0.35, 0.0005);
+    to(master.gain, on && !switching ? VOL : 0, switching ? EASE.swap * 0.25 : on ? EASE.fadeIn : EASE.fadeOut, 0.0005);
     if (ctx.state !== 'running') return;
     z = clamp(pos, 0, 1);
-    zs = zs === null || (switching && now - switchAt > 450) ? z : zs + (z - zs) * 0.2;
+    // back after a quiet while, or in the middle of the swap: straight to the place; otherwise it glides there
+    if (zs === null || (on && wasQuiet) || (switching && sinceSwap > EASE.swap * 0.8)) zs = z;
+    else zs += (z - zs) * (1 - Math.exp(-dt / EASE.glide));
     const w = {};
     let sum = 0;
     Object.entries(LAYERS).forEach(([k, [c, hw]]) => { w[k] = bump(zs, c, hw); sum += w[k] * w[k]; });
     const norm = 1 / Math.max(0.6, Math.sqrt(sum));                // about as loud wherever it is
     Object.keys(parts).forEach((k) => {
       const p = parts[k], g = w[k] * norm * LEVEL[k];
-      to(p.out.gain, g, 0.12, 0.004);
+      to(p.out.gain, g, EASE.layer, 0.004);
       if (g > 0.003) p.update(zs, w[k] * norm, t, calm);
     });
   }
