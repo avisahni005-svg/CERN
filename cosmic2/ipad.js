@@ -30,6 +30,7 @@ const IPAD = {
   graceMs: 5000,              // no pinches for this long after hands first appear
   goneMs: 1200,               // hands gone this long = the next ones are new
   pinchOn: 0.3, pinchOff: 0.48, pinchNear: 0.55,
+  pinchHold: 1500,            // a pinch counts once held this long (a ring fills round it meanwhile)
 };
 
 const Ipad = (() => {
@@ -177,27 +178,48 @@ const Ipad = (() => {
       }
       const settled = v.handsSince !== null && now - v.handsSince >= IPAD.graceMs;
       if (ph === 'done') { handToLaptop(list, now); return; }
-      if (ph !== 'browse' && ph !== 'pair') { v.pinchN = 0; return; }
+      if (ph !== 'browse' && ph !== 'pair') { v.pinchN = 0; v.hold = null; return; }
       const a = hands.aspect();
       const ratios = list.map((h) => Hands.pinchRatio(h.lm, a));
       const pinching = ratios.some((r) => r < IPAD.pinchOn);
       const near = ratios.some((r) => r < IPAD.pinchNear);
       v.pinchN = pinching ? v.pinchN + 1 : 0;
       if (v.latched && ratios.every((r) => r > IPAD.pinchOff)) v.latched = false;
-      if (v.pinchN >= 2 && !v.latched && now > v.cool && settled) {
-        v.latched = true;
-        v.cool = now + 1100;
-        // the fingers drift as they pinch: keep the object shown just before
-        const before = v.hist.find(([t]) => t >= now - 380);
-        if (before) story.setIndex(before[1], now);
+      const pinchAt = () => {
         const h = list[ratios.indexOf(Math.min(...ratios))];
         const map = boxMap();
         const p4 = map(h.lm[4]), p8 = map(h.lm[8]);
-        v.lastPinchAt = [(p4[0] + p8[0]) / 2, (p4[1] + p8[1]) / 2];
-        story.pinch(now);
-        return;
+        return [(p4[0] + p8[0]) / 2, (p4[1] + p8[1]) / 2];
+      };
+      // a pinch begins: the object stays the one shown just before (the fingers drift as they pinch)
+      if (!v.hold && v.pinchN >= 2 && !v.latched && now > v.cool && settled) {
+        const before = v.hist.find(([t]) => t >= now - 380);
+        v.hold = { t0: now, idx: before ? before[1] : story.idx, at: pinchAt(), p: 0, miss: 0 };
+        story.setIndex(v.hold.idx, now);
       }
-      if (list.length >= 2 && !near && !v.latched) {
+      // held: the ring fills; let go (two frames open) before it is full and nothing happens
+      if (v.hold) {
+        if (ratios.some((r) => r < IPAD.pinchOff)) {
+          v.hold.miss = 0;
+          const at = pinchAt();
+          v.hold.at = [mix(v.hold.at[0], at[0], 0.5), mix(v.hold.at[1], at[1], 0.5)];
+        } else if (++v.hold.miss > 2) v.hold = null;
+        if (v.hold) {
+          v.hold.p = clamp((now - v.hold.t0) / IPAD.pinchHold, 0, 1);
+          if (v.hold.p >= 1) {
+            v.latched = true;
+            v.cool = now + 1100;
+            v.lastPinchAt = v.hold.at;
+            story.setIndex(v.hold.idx, now);
+            sendFingers(list, now, true); // with the ring full, so the laptop knows where
+            v.hold = null;
+            story.pinch(now);
+            return;
+          }
+        }
+      }
+      sendFingers(list, now);
+      if (list.length >= 2 && !near && !v.latched && !v.hold) {
         const map = boxMap();
         const [p, q] = [map(list[0].lm[8]), map(list[1].lm[8])];
         const d = Math.hypot(p[0] - q[0], p[1] - q[1]) / IPAD.box[2];
@@ -206,6 +228,23 @@ const Ipad = (() => {
       }
       v.hist.push([now, story.idx]);
       while (v.hist.length && v.hist[0][0] < now - 1500) v.hist.shift();
+    }
+
+    // 1.3, 1.4: the fingers go to the laptop too (as shares of the box), with the pinch ring
+    function sendFingers(list, now, force = false) {
+      if (!force && now - (v.fingersSent || 0) < 33) return;
+      v.fingersSent = now;
+      if (!list.length) {
+        if (v.fingersNull) return;
+        v.fingersNull = true;
+        send({ fingers: null });
+        return;
+      }
+      v.fingersNull = false;
+      const [bx, by, bw, bh] = IPAD.box, map = boxMap();
+      const n = (p) => { const [x, y] = map(p); return [+((x - bx) / bw).toFixed(4), +((y - by) / bh).toFixed(4)]; };
+      const hold = v.hold ? { p: +v.hold.p.toFixed(3), at: [+((v.hold.at[0] - bx) / bw).toFixed(4), +((v.hold.at[1] - by) / bh).toFixed(4)] } : null;
+      send({ fingers: { tips: list.map((h) => n(h.lm[8])), thumbs: list.map((h) => n(h.lm[4])), hold } });
     }
 
     // 2.7: the nearest hand (the biggest) goes to the laptop: the middle of the palm (mirrored, 0 → 1 across
@@ -455,6 +494,7 @@ const Ipad = (() => {
         c.arc(x, y, 11, 0, Math.PI * 2);
         c.fill();
       });
+      if (v.hold) drawHold(c, v.hold.at[0], v.hold.at[1], v.hold.p, a);
       c.globalAlpha = 1;
     }
 

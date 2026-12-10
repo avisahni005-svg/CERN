@@ -743,3 +743,21 @@ class Stage {
 
 const rgb = (hex) => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
 const mixColor = (a, b, k) => { const A = rgb(a), B = rgb(b); return `rgb(${A.map((v, i) => Math.round(mix(v, B[i], k))).join(',')})`; };
+
+// a pinch being held: a faint ring, and a red one going round as it fills (p: 0 → 1)
+function drawHold(c, x, y, p, a = 1, r = 34) {
+  c.globalAlpha = 0.45 * a;
+  c.strokeStyle = CREAM;
+  c.lineWidth = 3;
+  c.beginPath();
+  c.arc(x, y, r, 0, Math.PI * 2);
+  c.stroke();
+  c.globalAlpha = a;
+  c.strokeStyle = RED;
+  c.lineWidth = 6;
+  c.lineCap = 'round';
+  c.beginPath();
+  c.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.001, p));
+  c.stroke();
+  c.lineCap = 'butt';
+}

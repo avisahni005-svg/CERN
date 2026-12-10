@@ -52,6 +52,7 @@ const Laptop = (() => {
     function take(m) {
       if (!m) return;
       if ('hand' in m) { if (v.phase === 'space') Space.handFromIpad(m.hand); return; }
+      if ('fingers' in m) { fingers.got = m.fingers; fingers.at = performance.now(); if (m.fingers && m.fingers.hold) fingers.lastHold = m.fingers.hold.at; return; }
       apply(m, false);
     }
     function apply(m, mine) {
@@ -270,6 +271,7 @@ const Laptop = (() => {
 
       texts.draw(c, now);
       dots.draw(c);
+      drawFingers(c, now, dt);
 
       // the postcards
       if (v.phase === 'space' || !Space.hidden(now)) Space.draw(c, now, stage.view, stage.px);
@@ -281,6 +283,61 @@ const Laptop = (() => {
         c.fillText(`${v.phase} (${s.phase} ${((now - s.t0) / 1000).toFixed(1)}) idx ${s.idx} ipad ${ipadHere()} space idle ${Space.idle(now).toFixed(0)}`, 70, 1270);
       }
     }
+    /* ---------- the fingers, as the iPad's camera sees them (1.3, 1.4) ---------- */
+
+    // over the pictures: the iPad's box laid onto them (the whole picture on 1.3, both on 1.4)
+    const fingers = { got: null, at: 0, a: 0, tips: [], thumbs: [], rect: null, hold: null, lastHold: null };
+    function drawFingers(c, now, dt) {
+      const live = (v.phase === 'browse' || v.phase === 'pair') && fingers.got && now - fingers.at < 600;
+      fingers.a = follow(fingers.a, live ? 1 : 0, live ? 8 : 6, dt);
+      const want = v.phase === 'pair' ? [66, 136, 1540, 404] : LAP.one.img;
+      if (!fingers.rect) fingers.rect = want.slice();
+      fingers.rect = fingers.rect.map((x, i) => follow(x, want[i], 5, dt));
+      const [rx, ry, rw, rh] = fingers.rect;
+      const P = ([u, w]) => [rx + u * rw, ry + w * rh];
+      const glideTo = (cur, to) => (cur.length !== to.length ? to.map(P) : cur.map((q, i) => { const g = P(to[i]); return [follow(q[0], g[0], 22, dt), follow(q[1], g[1], 22, dt)]; }));
+      if (live) {
+        fingers.tips = glideTo(fingers.tips, fingers.got.tips);
+        fingers.thumbs = glideTo(fingers.thumbs, fingers.got.thumbs);
+        const h = fingers.got.hold;
+        fingers.hold = h ? { p: h.p, at: P(h.at) } : null;
+      }
+      // the pinch went through: a ring spreads from where it was held
+      const fp = v.flash ? (now - v.flash) / 900 : 1;
+      if (fp < 1 && fingers.lastHold && (v.phase === 'browse' || v.phase === 'pair')) {
+        const [x, y] = P(fingers.lastHold);
+        c.globalAlpha = 1 - fp;
+        c.strokeStyle = RED;
+        c.lineWidth = 4;
+        c.beginPath();
+        c.arc(x, y, 14 + 70 * easeOut(fp), 0, Math.PI * 2);
+        c.stroke();
+        c.globalAlpha = 1;
+      }
+      if (fingers.a < 0.01) return;
+      c.save();
+      c.beginPath();
+      c.rect(rx, ry, rw, rh);
+      c.clip();
+      const a = fingers.a, tips = fingers.tips;
+      c.globalAlpha = a;
+      if (tips.length >= 2) {
+        c.strokeStyle = CREAM;
+        c.lineWidth = 2;
+        c.beginPath();
+        c.moveTo(...tips[0]);
+        c.lineTo(...tips[1]);
+        c.stroke();
+      }
+      c.fillStyle = CREAM;
+      fingers.thumbs.forEach(([x, y]) => { c.beginPath(); c.arc(x, y, 6, 0, Math.PI * 2); c.fill(); });
+      c.fillStyle = RED;
+      tips.forEach(([x, y]) => { c.beginPath(); c.arc(x, y, 11, 0, Math.PI * 2); c.fill(); });
+      if (fingers.hold && live) drawHold(c, fingers.hold.at[0], fingers.hold.at[1], fingers.hold.p, a);
+      c.globalAlpha = 1;
+      c.restore();
+    }
+
     const logAt = (x) => { const i0 = Math.floor(x), i1 = Math.min(N - 1, i0 + 1); return mix(ITEMS[i0].log, ITEMS[i1].log, x - i0); };
 
     /* ---------- the QR code for the iPad (on 1.1 until an iPad has joined; Q shows or hides it) ---------- */
