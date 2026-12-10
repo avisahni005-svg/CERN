@@ -16,6 +16,7 @@ app.setName('Cosmic Scale');
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-background-timer-throttling');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // the sound, with nobody clicking
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion,MacWebContentsOcclusion');
 
 const WEB = [path.join(__dirname, 'web'), path.join(__dirname, '..')].find((d) => fs.existsSync(path.join(d, 'index.html')));
@@ -130,7 +131,7 @@ function openWindow() {
   win = new BrowserWindow({
     ...b, minWidth: 320, minHeight: 246, show: false,
     title: 'Cosmic Scale', backgroundColor: '#000000',
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
   guard(win.webContents);
   win.loadURL(ORIGIN + '/index.html?laptop');

@@ -30,6 +30,21 @@ smoothly, between objects too. Descriptions never end on a line of one word. Tun
 (span, smooth, slack, follow, hold, graceMs, pinchHold), `STORY` in `story.js` (timings),
 `STEER`, `DRIFT`, `TURN` in `space.js`.
 
+## Sound (the laptop)
+
+While the fingers zoom (1.3, 1.4) the laptop plays a sound made as it goes (Web Audio, no recordings; `audio.js`).
+It follows the picture along the scale as a spectrum, the layers overlapping: melodic static at the smallest
+(hiss and crackle with notes ringing out of it), crickets, running water and birds around our own size, wind,
+then a deep drone with slow low notes at the largest. It fades out on the other screens. M turns it off and on.
+The Mac app plays it straight away; a browser needs one click on the laptop page first (it says so).
+
+## Hands in low light
+
+The iPad camera's picture is measured a few times a second; when it is dim the frame is brightened (like a longer
+exposure) before the hand model sees it, and the model accepts less certain hands. Every point is steadied (a 1€
+filter: calm when still, no lag when moving), a hand lost for a frame or two is kept, and a fist is also
+recognised by its shape. Tuning: `TUNE` in `hands.js`. Light from the front (the face and hands lit) still helps most.
+
 ## The Mac app (screen 1, with Syphon)
 
 ```bash

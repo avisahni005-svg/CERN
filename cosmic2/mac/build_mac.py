@@ -33,7 +33,7 @@ VERSION = '2.0.0'
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COSMIC = os.path.dirname(HERE)
-WEB_FILES = ['index.html', 'core.js', 'link.js', 'hands.js', 'story.js', 'space.js', 'ipad.js', 'laptop.js', 'main.js', 'data.js', 'ipad.webmanifest']
+WEB_FILES = ['index.html', 'core.js', 'audio.js', 'link.js', 'hands.js', 'story.js', 'space.js', 'ipad.js', 'laptop.js', 'main.js', 'data.js', 'ipad.webmanifest']
 WEB_DIRS = ['assets', 'images', 'vendor']
 
 

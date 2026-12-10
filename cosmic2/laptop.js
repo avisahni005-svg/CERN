@@ -273,6 +273,18 @@ const Laptop = (() => {
       dots.draw(c);
       drawFingers(c, now, dt);
 
+      // the sound follows the picture along the scale (1.3, 1.4)
+      const zoomed = pics.get('b') || pics.get('hero');
+      Sound.set(zoomed ? zoomed.show / (N - 1) : 0.5, (v.phase === 'browse' || v.phase === 'pair') && !!zoomed, now);
+      if (Sound.blocked) {
+        // a browser plays no sound until someone has clicked on the page once (the Mac app needs no click)
+        c.font = font(14);
+        c.fillStyle = CREAM;
+        c.globalAlpha = 0.6;
+        c.fillText('CLICK FOR SOUND', 70, 1262);
+        c.globalAlpha = 1;
+      }
+
       // the postcards
       if (v.phase === 'space' || !Space.hidden(now)) Space.draw(c, now, stage.view, stage.px);
 
@@ -402,6 +414,7 @@ const Laptop = (() => {
       input('touch');
     }
     function key(e) {
+      if (e.key === 'm' || e.key === 'M') { Sound.toggle(); return true; }
       if (e.key === 'q' || e.key === 'Q') { v.qrForce = v.qrForce === null ? !(v.qrA > 0.5) : null; return true; }
       if (v.phase === 'space') {
         touched();
@@ -417,6 +430,8 @@ const Laptop = (() => {
       if (e.key === ' ' || e.key === 'p' || e.key === 'P') { input('pinch'); return true; }
       return false;
     }
+    Sound.make();
+    ['pointerdown', 'keydown', 'touchend'].forEach((ev) => document.addEventListener(ev, () => Sound.unlock(), true));
     canvas.addEventListener('pointerdown', (e) => {
       if (v.phase === 'space') { touched(); canvas.setPointerCapture(e.pointerId); Space.pointerDown(e.clientX); }
       else if (v.phase === 'idle' && !ipadHere() && standalone) input('tap');
