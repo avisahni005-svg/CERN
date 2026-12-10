@@ -14,9 +14,13 @@ def uri(name):
 
 
 # inline each <img> once and tag it, so the script can reuse the same data for event images
+static = set(re.findall(r'src="assets/([\w.-]+)"', s))
 s = re.sub(r'src="assets/([\w.-]+)"', lambda m: f'src="{uri(m.group(1))}" data-asset="{m.group(1)}"', s)
+# event-only images (not already on the page as <img>) go into a lookup table
+extra = sorted(set(re.findall(r"img: 'assets/([\w.-]+)'", s)) - static)
+table = 'const EXTRA_ASSETS = {' + ','.join(f"'{n}':'{uri(n)}'" for n in extra) + '};\n'
 s = re.sub(r"img: 'assets/([\w.-]+)'", r"img: A('\1')", s)
-s = s.replace("const HOMES = ", "const A = (n) => document.querySelector('img[data-asset=\"' + n + '\"]').src;\nconst HOMES = ", 1)
+s = s.replace("const HOMES = ", table + "const A = (n) => EXTRA_ASSETS[n] || document.querySelector('img[data-asset=\"' + n + '\"]').src;\nconst HOMES = ", 1)
 assert 'assets/' not in s
 
 head, rest = s.split('</style>', 1)

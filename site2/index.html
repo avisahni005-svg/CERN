@@ -177,12 +177,10 @@ img { display: block; max-width: 100%; }
 
 /* main view */
 .feat { padding-top: calc(var(--u) * 36); align-items: start; row-gap: calc(var(--u) * 40); }
-.feat-meta { grid-column: 2 / 4; display: grid; gap: calc(var(--u) * 14); padding-right: calc(var(--u) * 26); align-content: start; }
+.feat-meta { grid-column: 2 / 4; display: grid; padding-right: calc(var(--u) * 26); align-content: start; }
 .eyebrow { color: var(--red); text-transform: uppercase; letter-spacing: .04em; }
-.big-date { font: 400 max(40px, calc(var(--u) * 89.6)) / 1 var(--mono); color: var(--red); letter-spacing: -.02em; text-transform: uppercase; margin: calc(var(--u) * 6) 0 0; }
-.feat-meta .kv { display: grid; gap: 2px; }
-.feat-meta .k { color: var(--muted); font-size: max(11px, calc(var(--u) * 14)); letter-spacing: .06em; text-transform: uppercase; }
-.feat-meta .pills { display: flex; flex-wrap: wrap; gap: 10px; margin-top: calc(var(--u) * 10); }
+.big-date { font: 400 max(40px, calc(var(--u) * 89.6)) / 1 var(--mono); color: var(--red); letter-spacing: -.02em; text-transform: uppercase; margin: calc(var(--u) * -11) 0 0 calc(var(--u) * -8); }
+.feat-meta .info { margin: calc(var(--u) * 25) 0 0; }
 .pill.red { color: var(--red); }
 a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--cream); border-color: var(--red); }
 .pill.solid { background: var(--red); border-color: var(--red); color: var(--cream); }
@@ -198,11 +196,14 @@ a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--c
 .feat-facts dd { margin: 0; }
 
 .sec { padding-top: calc(var(--u) * 96); }
+.sec-cards { padding-top: calc(var(--u) * 93); }
+.sec-glance { padding-top: calc(var(--u) * 123); }
 .sec-head { padding-top: calc(var(--u) * 10); align-items: baseline; }
 .sec-head h2 { grid-column: 2 / 5; margin: 0; font: 400 max(20px, calc(var(--u) * 36)) / 1.2 var(--mono); color: var(--red); text-transform: uppercase; }
 .sec-head p { grid-column: 7 / 10; margin: 0; color: var(--muted); }
 
-.cards { padding-top: calc(var(--u) * 40); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-left: calc(var(--u) * 189); }
+.cards { position: relative; padding-top: calc(var(--u) * 13); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-left: calc(var(--u) * 189); }
+.cards::after { content: ""; position: absolute; left: calc(100% - var(--u) * 16); top: calc(var(--u) * 17); width: max(5px, calc(var(--u) * 6.42)); aspect-ratio: 1; border-radius: 50%; background: var(--red); }
 .card { text-align: left; display: grid; gap: calc(var(--u) * 12); align-content: start; padding-right: calc(var(--u) * 26); }
 .card img { width: 100%; aspect-ratio: 542 / 302; object-fit: cover; transition: filter .25s; }
 .card:hover img { filter: grayscale(1) contrast(1.1); }
@@ -212,7 +213,7 @@ a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--c
 .card .where { color: var(--muted); }
 .card.is-feat { opacity: .35; }
 
-.glance { padding-top: calc(var(--u) * 40); }
+.glance { padding-top: calc(var(--u) * 60); }
 .gl-row { width: 100%; text-align: left; align-items: center; min-height: calc(var(--u) * 52); border-bottom: 1px solid rgba(255, 0, 0, .28); }
 .gl-row.hd { min-height: 0; padding-bottom: calc(var(--u) * 12); border-bottom: 2px solid var(--red); text-transform: uppercase; }
 .gl-name { grid-column: 1 / 5; padding-right: calc(var(--u) * 20); padding-left: calc(var(--u) * 189); font: 600 max(15px, calc(var(--u) * 22)) / 1.15 var(--serif); text-align: left; }
@@ -268,6 +269,7 @@ a.pill.red:hover, button.pill.red:hover { background: var(--red); color: var(--c
   .feat-visual { aspect-ratio: 4 / 5; }
   .feat-facts { grid-template-columns: 1fr 2fr; }
   .cards { grid-template-columns: minmax(0, 1fr); row-gap: 32px; padding-top: 20px; margin-left: 0; }
+  .cards::after { display: none; }
   .card { padding-right: 0; }
   .glance { padding-top: 16px; overflow-x: auto; }
   .glance > .gl-row { padding-left: 0; }
@@ -581,36 +583,36 @@ const WEEK = [
   { date: '2026-12-17', name: 'Thursday' }, { date: '2026-12-18', name: 'Friday' },
 ];
 const EVENTS = [
-  { id: 'fcc', days: [1], t: ['16:30', '17:30'], cat: 'Colloquium', main: true, feature: true, img: 'assets/accelerators.jpg',
+  { id: 'fcc', days: [1], t: ['16:30', '17:30'], cat: 'Colloquium', main: true, feature: true, img: 'assets/ev-fcc.jpg',
     title: 'Beyond the Higgs: the physics case for the Future Circular Collider',
     venue: 'Main Auditorium, 500/1-001',
     desc: 'The Future Circular Collider would run through a 91 km tunnel under the Geneva basin. This colloquium sets out what an electron–positron Higgs factory, followed by a 100 TeV proton collider, could measure, and what the feasibility study found on cost, geology and environmental impact.',
-    facts: [['Format', 'Colloquium + Q&A'], ['Language', 'English'], ['Webcast', 'Live on CDS'], ['Coffee', 'From 16:00, auditorium foyer']] },
-  { id: 'higgs', days: [1], t: ['11:00', '12:00'], cat: 'LHC Seminar', main: true, img: 'assets/physics.jpg',
+    facts: [['Format', 'Colloquium + Q&A'], ['Coffee', 'From 16:00, auditorium foyer']] },
+  { id: 'higgs', days: [1], t: ['11:00', '12:00'], cat: 'LHC Seminar', main: true, img: 'assets/ev-higgs.jpg',
     title: 'Pushing the precision frontier: measuring the Higgs boson mass to better than 100 MeV with CMS',
     venue: 'Main Auditorium, 500/1-001',
     desc: 'CMS combines Run 2 and early Run 3 data in the four-lepton and diphoton channels. The talk walks through the calibration work behind the new precision.',
-    facts: [['Format', 'Seminar'], ['Experiment', 'CMS'], ['Webcast', 'Live on CDS'], ['Language', 'English']] },
-  { id: 'ls3', days: [3], t: ['09:00', '17:00'], cat: 'Site visit', main: true, img: 'assets/experiments.jpg',
+    facts: [['Format', 'Seminar'], ['Webcast', 'Live on CDS']] },
+  { id: 'ls3', days: [3], t: ['09:00', '17:00'], cat: 'Site visit', main: true, img: 'assets/ev-ls3.jpg',
     title: 'LS3 open site: HL-LHC installation at Point 5',
     venue: 'CMS, Point 5, Cessy (FR)',
     desc: 'With the LHC stopped for Long Shutdown 3, teams at Point 5 are installing the High-Luminosity upgrades. Staff and registered users can go down to the cavern and see the new endcap calorimeter going in.',
-    facts: [['Access', 'CERN card + safety course'], ['Groups', 'Every 30 min'], ['Shuttle', 'From Bldg 33'], ['Shoes', 'Provided on site']] },
-  { id: 'night', days: [4], t: ['18:30', '22:00'], cat: 'Public event', main: true, img: 'assets/visit.jpg',
+    facts: [['Access', 'CERN card + safety course'], ['Shuttle', 'From Bldg 33']] },
+  { id: 'night', days: [4], t: ['18:30', '22:00'], cat: 'Public event', main: true, img: 'assets/ev-night.jpg',
     title: 'Antimatter Night at Science Gateway',
     venue: 'Science Gateway, Bldg 1000',
     desc: 'An evening of live demonstrations, short talks by physicists from the Antimatter Factory and late opening of the exhibitions. Open to the public, ages 12 and up.',
-    facts: [['Entry', 'Free, booking required'], ['Ages', '12+'], ['Languages', 'English, French'], ['Getting there', 'Tram 18, CERN stop']] },
-  { id: 'ml', days: [0, 1, 2], t: ['09:00', '20:00'], cat: 'Workshop', main: true, img: 'assets/hero.jpg',
+    facts: [['Entry', 'Free, booking required'], ['Getting there', 'Tram 18, CERN stop']] },
+  { id: 'ml', days: [0, 1, 2], t: ['09:00', '20:00'], cat: 'Workshop', main: true, img: 'assets/ev-ml.jpg',
     title: '8th Inter-Experimental LHC Machine Learning Workshop',
     venue: 'Council Chamber, 503/1-001',
     desc: 'ATLAS, CMS, LHCb and ALICE compare methods for fast inference in triggers, anomaly detection and simulation surrogates ahead of the HL-LHC.',
-    facts: [['Format', 'Talks + hands-on sessions'], ['Registration', 'Closed, webcast open'], ['Language', 'English'], ['Organiser', 'IML forum']] },
-  { id: 'art', days: [0, 1, 2, 3, 4], t: ['08:00', '17:00'], cat: 'Arts at CERN', main: true, img: 'assets/visit.jpg',
+    facts: [['Format', 'Talks + hands-on sessions'], ['Registration', 'Closed, webcast open']] },
+  { id: 'art', days: [0, 1, 2, 3, 4], t: ['08:00', '17:00'], cat: 'Arts at CERN', main: true, img: 'assets/ev-art.jpg',
     title: 'No Matter Fields by Nata Malyu',
     venue: 'Science Gateway, Pavilion 2',
     desc: 'An Arts at CERN commission that turns magnetic field maps into a walk-through installation of light and sound. Free, no booking.',
-    facts: [['Entry', 'Free'], ['Until', '28 February 2027'], ['Format', 'Installation'], ['Access', 'Step-free']] },
+    facts: [['Entry', 'Free'], ['Until', '28 February 2027']] },
   { id: 'cas', days: [0, 1, 2, 3, 4], t: ['08:30', '21:00'], cat: 'Course', title: 'CAS course on "Circular e+ / e- colliders and light sources"', venue: 'Bldg 61, room 1-201',
     desc: 'CERN Accelerator School: lattice design, beam–beam effects and synchrotron radiation for the next generation of lepton machines.' },
   { id: 'soc', days: [0, 1, 2], t: ['08:30', '18:45'], cat: 'School', title: 'CERN School of Computing on IT Services', venue: 'Bldg 31, IT Amphitheatre',
@@ -686,15 +688,9 @@ function renderMain() {
       <div class="rule" style="--from:180"></div>
       <div class="wrap g9 feat">
         <div class="feat-meta mono-s dot">
-          <span class="eyebrow">Main event · ${esc(f.cat)}</span>
+          <span class="eyebrow">${esc(f.cat)}</span>
           <p class="big-date">${bigDate}</p>
-          <div class="kv"><span class="k">Day</span><span>${dayLabel}</span></div>
-          <div class="kv"><span class="k">Time</span><span>${span(f)}</span></div>
-          <div class="kv"><span class="k">Where</span><span>${esc(f.venue)}</span></div>
-          <div class="pills">
-            <a class="pill solid" href="https://indico.cern.ch/" target="_blank" rel="noopener">View on Indico</a>
-            <a class="pill red" href="#events" data-day="${a}">In the list</a>
-          </div>
+          <p class="info">${esc(f.venue)}<br>${dayLabel}<br>${span(f)}</p>
         </div>
         <div class="feat-visual dot">
           <img src="${f.img}" alt="">
@@ -705,13 +701,9 @@ function renderMain() {
       </div>
     </section>
 
-    <section class="sec" aria-labelledby="more-title">
+    <section class="sec sec-cards" aria-label="More main events">
       <div class="rule"></div>
       <div class="wrap">
-        <div class="g9 sec-head mono-s">
-          <h2 id="more-title" class="dot">More main events</h2>
-          <p class="dot">Pick one to bring it to the top.</p>
-        </div>
         <div class="cards">
           ${cards.map((e) => `
             <button class="card dot" type="button" data-feature="${e.id}">
@@ -724,12 +716,11 @@ function renderMain() {
       </div>
     </section>
 
-    <section class="sec" aria-labelledby="glance-title">
+    <section class="sec sec-glance" aria-labelledby="glance-title">
       <div class="rule"></div>
       <div class="wrap">
         <div class="g9 sec-head mono-s">
           <h2 id="glance-title" class="dot">The week at a glance</h2>
-          <p class="dot">Filled bars are main events. Outlined bars run over several days.</p>
         </div>
         <div class="glance mono-s">
           <div class="g9 gl-row hd">
