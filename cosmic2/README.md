@@ -14,7 +14,9 @@ Built from the Figma board *Cosmic Scale (Copy)*. Two screens tell one story:
 | 30 s with nobody touching the iPad | 1.1 again | 2.1 again |
 
 There is no hand tracking in the postcards: they are swiped and turned on the iPad's screen, and the laptop shows
-exactly what the iPad shows (it sends where it is about 30 times a second). Without an iPad the laptop leads
+exactly what the iPad shows (it sends where it is and how it is moving 60 times a second; the laptop times
+the link once a second and works out where the iPad has got to by the time each message arrives, so it is not
+behind it; the time a message takes is shown next to the QR code, Q). Without an iPad the laptop leads
 itself (drag, the wheel or ← →; a click or Space turns the middle one over). The laptop keeps the postcards and
 gives them to the iPad when it joins. Only the iPad's camera is used. `STORY.doneIn` in `story.js`.
 

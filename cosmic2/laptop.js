@@ -48,11 +48,16 @@ const Laptop = (() => {
 
     function takeOwn(m) { if (!ipadHere()) apply(m, true); }
 
+    // the link timed now and then (there and back), so that the postcards can show where the iPad is now,
+    // not where it was when its message left
+    setInterval(() => { if (ipadHere()) send({ ping: performance.now() }); }, 1000);
+
     // a message from the iPad
     function take(m) {
       if (!m) return;
       // the postcards: the iPad leads (where it is, its cards in order); it asks for ours when it starts
       if (m.gal) { Space.follow(m.gal); return; }
+      if (m.pong) { Space.sync(m.pong, m.t); return; } // the link timed (see below)
       if (m.galCards) { const extra = Space.takeCards(m.galCards); if (extra.length) send({ cards: extra }); return; }
       if (m.wantCards) { send({ cards: Space.archive }); return; }
       if ('fingers' in m) { fingers.got = m.fingers; fingers.at = performance.now(); if (m.fingers && m.fingers.hold) fingers.lastHold = m.fingers.hold.at; return; }
@@ -383,7 +388,8 @@ const Laptop = (() => {
       c.font = font(16);
       c.fillStyle = RED;
       c.textAlign = 'right';
-      c.fillText('IPAD · ' + Link.room.toUpperCase(), x + size + 5, y - 22);
+      // with the iPad there: how long a message takes to get across (one way)
+      c.fillText('IPAD · ' + Link.room.toUpperCase() + (ipadHere() && Space.link !== null ? ' · ' + Space.link + ' MS' : ''), x + size + 5, y - 22);
       c.textAlign = 'left';
       c.globalAlpha = 1;
     }

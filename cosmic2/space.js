@@ -29,7 +29,9 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
   let entry = null;                        // { t0, k, rec, s0 }: the new one coming up from the bottom
   let spread = 1;                          // the row spreads out a little while a new one comes in
   let shown = null;                        // { t0, out }: the space fading in (or out)
-  let lead = null;                         // the iPad's latest (when the laptop follows it): { m, at }
+  let lead = null;                         // the iPad's latest (when the laptop follows it): { m, at, base }
+  let corr = 0;                            // the follower: how far it is still to make up (eased away)
+  const clock = { off: null, pings: [] };  // the leader's clock minus ours, from the link's round trips
 
   /* ---------- kept here ---------- */
 
@@ -199,7 +201,7 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
       g = glide(clamp(E / 0.9, 0, 1));
       s = mix(entry.s0, entry.k, g);
       spread = 1 + 0.22 * smooth(0.1, 0.8, E) * (1 - smooth(1.7, 2.4, E));
-      if (E > 2.45) { s = tgt = entry.k; v = 0; entry = null; g = 1; spread = 1; holdUntil = now + 5000; } // it stays a moment
+      if (E > 2.45) { s = tgt = entry.k; v = 0; entry = null; g = 1; spread = 1; corr = 0; holdUntil = now + 5000; } // it stays a moment
     }
     const n = archive.length;
     if (n) {
@@ -263,11 +265,14 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
 
   // the leader (the iPad) says where it is; the follower (the laptop) shows just that
   let ver = 0, sentVer = -1, sentCardsAt = 0;
+  // t: when (the leader's clock); tg, dr: how it is moving (resting on a card, dragged), so that the follower
+  // can work out where it has got to by now, the message having taken a while to come
   function snapshot(now = performance.now()) {
     const fl = [];
     flips.forEach((f, k) => fl.push([k, f.from ? 1 : 0, f.to ? 1 : 0, Math.round(now - f.t0), f.until ? Math.round(f.until - now) : null]));
     return {
-      s: +s.toFixed(4), v: +v.toFixed(4), fl, n: archive.length,
+      t: +now.toFixed(1), s: +s.toFixed(4), v: +v.toFixed(4), tg: tgt === null ? null : +(+tgt).toFixed(4), dr: dragging ? 1 : 0,
+      fl, n: archive.length,
       e: entry ? { k: entry.k, id: entry.rec.id, age: Math.round(now - entry.t0), s0: +entry.s0.toFixed(4) } : null,
     };
   }
@@ -278,23 +283,57 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
     return archive.map(({ id, a, b, time }) => ({ id, a, b, time }));
   }
   const following = (now) => !!lead && now - lead.at < 1500;
+  // a round trip to the leader and back: pinged at `sent` (our clock), answered at `t` (its clock). The
+  // quickest of the last few gives the two clocks' difference (half the trip each way)
+  function sync(sent, t, now = performance.now()) {
+    const rtt = now - sent;
+    if (!(rtt >= 0 && rtt < 3000) || typeof t !== 'number') return;
+    clock.pings.push({ rtt, off: t - (sent + rtt / 2) });
+    if (clock.pings.length > 10) clock.pings.shift();
+    const best = clock.pings.reduce((a, b) => (b.rtt < a.rtt ? b : a));
+    clock.off = best.off; clock.rtt = best.rtt;
+  }
+  // where the leader is `el` seconds after its message: the same moves it makes itself (dragged: on as it was
+  // going, a little; resting on a card: the spring; let go: the glide into the drift)
+  function predict(m, el) {
+    if (el <= 0) return { s: m.s, v: m.v };
+    if (m.dr) return { s: m.s + m.v * Math.min(el, 0.12), v: m.v };
+    if (m.tg !== null && m.tg !== undefined) {
+      let ps = m.s, pv = m.v;
+      const n = Math.ceil(el * 240), h = el / n;
+      for (let i = 0; i < n; i++) { pv += (OMEGA * OMEGA * (m.tg - ps) - 2 * OMEGA * pv) * h; ps += pv * h; }
+      return { s: ps, v: pv };
+    }
+    const e = Math.exp(-COAST * el);
+    return { s: m.s + DRIFT * el + (m.v - DRIFT) * (1 - e) / COAST, v: DRIFT + (m.v - DRIFT) * e };
+  }
+  // our clock's time at which the message was true: its own time, once the clocks are known; until then
+  // when it came
+  const lagOf = (m, now) => (clock.off !== null && typeof m.t === 'number' ? clamp(now - (m.t - clock.off), 0, 400) : 0);
   function follow(m, now = performance.now()) {
-    lead = { m, at: now };
+    const base = now - lagOf(m, now);
+    const was = lead && following(now) && !entry;
+    // carry on from where it shows now: where this message puts it and where the last one did differ a
+    // little (the guess was out); that is made up over a moment, not in a jump
+    const p = predict(m, (now - base) / 1000).s;
+    if (was) corr += predict(lead.m, clamp((now - lead.base) / 1000, 0, 0.6)).s - p;
+    else corr = s - p;
+    if (Math.abs(corr) > 2.5) corr = 0;
+    lead = { m, at: now, base };
     flips.clear();
-    m.fl.forEach(([k, from, to, age, left]) => flips.set(k, { from: !!from, to: !!to, t0: now - age, until: left === null ? 0 : now + left }));
+    m.fl.forEach(([k, from, to, age, left]) => flips.set(k, { from: !!from, to: !!to, t0: base - age, until: left === null ? 0 : base + left }));
     if (m.e && (!entry || entry.rec.id !== m.e.id)) {
       const rec = archive.find((r) => r.id === m.e.id);
-      if (rec && recAt(m.e.k) === rec) entry = { t0: now - m.e.age, k: m.e.k, rec, s0: m.e.s0 };
+      if (rec && recAt(m.e.k) === rec) entry = { t0: base - m.e.age, k: m.e.k, rec, s0: m.e.s0 };
     }
     // (each shows itself: the laptop's comes up first, the iPad's once its postcard has gone)
   }
   function followStep(now, dt) {
     if (entry) return;
-    const m = lead.m, ahead = clamp((now - lead.at) / 1000, 0, 0.12);
-    const to = m.s + m.v * ahead;
-    if (Math.abs(to - s) > 2.5) s = to;
-    else s += (to - s) * (1 - Math.exp(-dt * 20));
-    v = m.v;
+    const p = predict(lead.m, clamp((now - lead.base) / 1000, 0, 0.6));
+    corr *= Math.exp(-dt * 14);
+    s = p.s + corr;
+    v = p.v;
   }
   // the leader's cards: taken in its order; any of ours it does not have yet go on the end (and are returned
   // to the caller, to give back to it)
@@ -412,7 +451,8 @@ function makeSpace({ storeKey = 'cards', keep = true } = {}) {
 
   return {
     init, show, hide, hidden, arrive, has, draw, key, pointerDown, pointerMove, pointerUp, wheel, flipCentre,
-    snapshot, cardsToSend, follow, following, takeCards, mergeCards,
+    snapshot, cardsToSend, follow, following, takeCards, mergeCards, sync,
+    get link() { return clock.off === null ? null : Math.round(clock.rtt / 2); },
     idle: (now) => (now - lastInput) / 1000,
     get archive() { return archive; },
     get entering() { return !!entry; },

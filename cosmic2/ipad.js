@@ -143,6 +143,7 @@ const Ipad = (() => {
     // from the laptop
     function fromLaptop(m) {
       if (!m) return;
+      if (m.ping) { send({ pong: m.ping, t: performance.now() }); return; } // the laptop timing the link
       if (m.cards) { gal.mergeCards(m.cards); return; } // the laptop's postcards
       if (!story) { take(m); return; }
       const now = performance.now();
@@ -402,7 +403,7 @@ const Ipad = (() => {
         const cards = gal.cardsToSend(now);
         if (cards) send({ galCards: cards });
         // (its ages as it is sent, not as the frame began)
-        if (now - (v.galSent || 0) >= 33) { v.galSent = now; send({ gal: gal.snapshot(performance.now()) }); }
+        if (now - (v.galSent || 0) >= 15) { v.galSent = now; send({ gal: gal.snapshot(performance.now()) }); }
       }
       drawFx(c, now);
       if (PARAMS.has('debug')) debug(c);
