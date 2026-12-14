@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cosmic Scale · Statement</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;1,400&display=swap">
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: none; }
+canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<script src="data.js"></script>
+<script src="core.js"></script>
+<script>
+// The statement, rolled in the way the sketch rolls its text (ticker tape: each character runs through other
+// letters before it lands, sweeping left to right, line by line), white on black. It rolls in, rolls over
+// once more in place (as the start screen does every 7 s), rolls away, and starts again.
+// statement.html?once plays it once and stays; ?nofont keeps to IBM Plex Mono.
+'use strict';
+
+const TEXT = 'Physics starts with comparison. Measuring against prediction shows scientists where to look next. ' +
+  'The Cosmic Scale measures everything from the Higgs boson to galaxy clusters in one unit. Whether it is an ant ' +
+  'or a platelet, everything is made of the particles CERN studies.';
+const SW = 1920, SH = 1080;                 // the picture (scaled to fit the window, black around it)
+const LOOK = { px: 46, lh: 62, w: 1380, color: '#ffffff', speed: SPEED.label };
+// when (seconds into the loop): in, again in place, away, and the loop's length
+const TIME = { in: 0.8, again: 10, out: 17, loop: 19.5 };
+
+const P = new URLSearchParams(location.search);
+const cv = document.getElementById('cv'), c = cv.getContext('2d');
+const texts = new Texts();
+let cells = [], t0 = null, done = new Set(), k = 1, ox = 0, oy = 0;
+
+function layout() {
+  const laid = textCells(c, TEXT, 0, 0, LOOK.w, LOOK.px, LOOK.lh).cells;
+  // the block as a whole in the middle (its lines set left, as in the sketch)
+  let w = 0;
+  c.font = font(LOOK.px);
+  laid.forEach((cell) => { w = Math.max(w, cell.x + c.measureText(cell.ch).width); });
+  const rows = laid.length ? laid[laid.length - 1].r + 1 : 0;
+  const x = Math.round((SW - w) / 2), y = Math.round((SH - rows * LOOK.lh) / 2);
+  return laid.map((cell) => ({ ...cell, x: cell.x + x, y: cell.y + y }));
+}
+function resize() {
+  const d = window.devicePixelRatio || 1;
+  cv.width = Math.round(innerWidth * d); cv.height = Math.round(innerHeight * d);
+  k = Math.min(cv.width / SW, cv.height / SH);
+  ox = (cv.width - SW * k) / 2; oy = (cv.height - SH * k) / 2;
+}
+
+// one frame at `now` (ms): what is due happens, then it is drawn
+function frame(now) {
+  if (t0 === null) t0 = now;
+  const el = (now - t0) / 1000;
+  const loop = P.has('once') ? el : el % TIME.loop;
+  const n = P.has('once') ? 0 : Math.floor(el / TIME.loop);
+  const due = (name, at) => { const id = n + name; if (loop >= at && !done.has(id)) { done.add(id); return true; } return false; };
+  if (due('in', TIME.in)) texts.set('s', cells, LOOK.color, LOOK.speed, 0, now);
+  if (due('again', TIME.again)) texts.roll('s', now, LOOK.speed);
+  if (!P.has('once') && due('out', TIME.out)) texts.clear('s', now);
+
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = '#000';
+  c.fillRect(0, 0, cv.width, cv.height);
+  c.setTransform(k, 0, 0, k, ox, oy);
+  texts.draw(c, now);
+}
+
+function start() {
+  resize();
+  cells = layout();
+  if (window.__capture) return; // a recording drives the frames itself (window.frame)
+  const loop = (now) => { frame(now); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+window.frame = frame;
+addEventListener('resize', () => { resize(); });
+
+// the licensed face if it is next to the page (as in the Mac app), else IBM Plex Mono
+const akkurat = P.has('nofont') ? Promise.resolve(false)
+  : fetch('fonts/AkkuratMonoLL-Regular.otf').then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? useFont(b) : false)).catch(() => false);
+Promise.all([akkurat, document.fonts.load(font(LOOK.px)).catch(() => null)])
+  .then(() => document.fonts.ready).then(() => { window.__ready = true; start(); });
+</script>
+</body>
+</html>
