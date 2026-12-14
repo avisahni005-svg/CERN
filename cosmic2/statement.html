@@ -23,20 +23,17 @@ canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
 // statement.html?once plays it once and stays; ?nofont keeps to IBM Plex Mono.
 'use strict';
 
-// set by hand for its rag: the right edge goes gently in and out (no staircase, no deep bites), lines break
-// between phrases, and no line ends on a little word or on the first word of the next sentence
+// set by hand for its rag (as designed)
 const LINES = [
-  'Physics starts with comparison.',
-  'Measuring against prediction shows',
-  'scientists where to look next.',
-  'The Cosmic Scale measures everything',
-  'from the Higgs boson to galaxy clusters',
-  'in one unit. Whether it is an ant',
-  'or a platelet, everything is made',
-  'of the particles CERN studies.',
+  'Physics starts with comparison. Measuring against',
+  'prediction shows scientists where to look next.',
+  'The Cosmic Scale measures everything from the Higgs',
+  'boson to galaxy clusters in one unit. Whether it',
+  'is an ant or a platelet, everything is made of the',
+  'particles CERN studies.',
 ];
 const SW = 1920, SH = 1080;                 // the picture (scaled to fit the window, black around it)
-const LOOK = { px: 48, lh: 64, color: '#ffffff', speed: SPEED.label };
+const LOOK = { px: 46, lh: 62, color: '#ffffff', speed: SPEED.label };
 // when (seconds into the loop): in, again in place, away, and the loop's length
 const TIME = { in: 0.8, again: 10, out: 17, loop: 19.5 };
 
