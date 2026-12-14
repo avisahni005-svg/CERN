@@ -20,24 +20,36 @@ canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; }
 // The statement, rolled in the way the sketch rolls its text (ticker tape: each character runs through other
 // letters before it lands, sweeping left to right, line by line), white on black. It rolls in, rolls over
 // once more in place (as the start screen does every 7 s), rolls away, and starts again.
-// statement.html?once plays it once and stays; ?nofont keeps to IBM Plex Mono.
+// statement.html?about shows the second text; ?once plays it once and stays; ?nofont keeps to IBM Plex Mono.
 'use strict';
 
-// set by hand for its rag (as designed)
-const LINES = [
-  'Physics starts with comparison. Measuring against',
-  'prediction shows scientists where to look next.',
-  'The Cosmic Scale measures everything from the Higgs',
-  'boson to galaxy clusters in one unit. Whether it',
-  'is an ant or a platelet, everything is made of the',
-  'particles CERN studies.',
-];
+const P = new URLSearchParams(location.search);
+// each set by hand for its rag; statement.html?about shows the second
+const TEXTS = {
+  statement: [ // as designed
+    'Physics starts with comparison. Measuring against',
+    'prediction shows scientists where to look next.',
+    'The Cosmic Scale measures everything from the Higgs',
+    'boson to galaxy clusters in one unit. Whether it',
+    'is an ant or a platelet, everything is made of the',
+    'particles CERN studies.',
+  ],
+  about: [
+    'Made using Figma and creative coding,',
+    'the installation aims to create curiosity and',
+    'new perspectives with the idea of comparisons.',
+    'Each comparison made is at the end logged into',
+    'an infinite field of postcards which the viewer',
+    'can explore and get a deeper understanding of',
+    'these unconventional scale comparisons.',
+  ],
+};
+const LINES = P.has('about') ? TEXTS.about : TEXTS.statement;
 const SW = 1920, SH = 1080;                 // the picture (scaled to fit the window, black around it)
 const LOOK = { px: 46, lh: 62, color: '#ffffff', speed: SPEED.label };
 // when (seconds into the loop): in, again in place, away, and the loop's length
 const TIME = { in: 0.8, again: 10, out: 17, loop: 19.5 };
 
-const P = new URLSearchParams(location.search);
 const cv = document.getElementById('cv'), c = cv.getContext('2d');
 const texts = new Texts();
 let cells = [], t0 = null, done = new Set(), k = 1, ox = 0, oy = 0;
